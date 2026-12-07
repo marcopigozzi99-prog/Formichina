@@ -698,7 +698,7 @@ function openTx(t = null, preset = {}) {
   const isNew = !t;
   if (t && t.type === 'save') return openSaveTx(t);
   const type = t?.type || preset.type || 'expense';
-  const tx = t || { type, amount: preset.amount || null, date: todayISO(), categoryId: preset.categoryId || '', note: preset.note || '', personId: local.personId };
+  const tx = t || { type, amount: preset.amount || null, date: preset.date || todayISO(), categoryId: preset.categoryId || '', note: preset.note || '', personId: local.personId };
   const potOpts = [...alive(state.funds).map((f) => [`fund:${f.id}`, `${f.icon || '📦'} ${f.name} (${money0(potBalance(state, 'fund', f.id))})`]),
     ...alive(state.goals).map((g) => [`goal:${g.id}`, `${g.icon || '🎯'} ${g.name} (${money0(potBalance(state, 'goal', g.id))})`])];
   const potVal = tx.fundId ? `fund:${tx.fundId}` : tx.goalId ? `goal:${tx.goalId}` : '';
@@ -1379,6 +1379,7 @@ function handleURL() {
     openTx(null, {
       amount: parseAmount(p.get('amount')) || null, categoryId: c?.id, note: p.get('note') || '',
       type: p.get('type') === 'income' ? 'income' : 'expense',
+      date: /^\d{4}-\d{2}-\d{2}$/.test(p.get('date') || '') && p.get('date') <= todayISO() ? p.get('date') : '',
     });
   }
   if (p.get('tab') && ['oggi', 'movimenti', 'piano', 'stats', 'altro'].includes(p.get('tab'))) { ui.tab = p.get('tab'); render(); }
