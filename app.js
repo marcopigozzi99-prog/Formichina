@@ -1037,6 +1037,14 @@ function csvCountText(cs) {
   return { n, label: `Importa ${n}` };
 }
 
+// "Ne importi N: uscite X, entrate Y" sui movimenti spuntati
+function csvCountHtml(cs) {
+  const chosen = cs.items.filter((x) => csvPicked(cs, x));
+  const o = sum(chosen.filter((x) => x.type === 'expense'), (x) => x.amount);
+  const i = sum(chosen.filter((x) => x.type === 'income'), (x) => x.amount);
+  return `Ne importi <b>${chosen.length}</b>${chosen.length ? `: uscite ${money(o)}${i ? `, entrate ${money(i)}` : ''}` : ''}.`;
+}
+
 async function csvMapping() {
   const cs = ui.csv;
   const header = cs.rows[cs.headerRow] || [];
@@ -1097,7 +1105,18 @@ async function csvMapping() {
       <label class="field"><span>Categoria se nessuna regola</span><select data-csv="defaultCat">${catsOf('expense').map((c) => `<option value="${c.id}" ${cs.defaultCat === c.id ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}</select></label>
     </div>
     <label class="check"><input type="checkbox" data-csv="onlyExpenses" ${cs.onlyExpenses ? 'checked' : ''}> Importa solo le uscite (le entrate fisse sono già nel piano)</label>
-    <p class="imp-sum"><b>${all.length}</b> movimenti trovati nel file. <span id="impCount">Ne importi <b>${n}</b>.</span></p>
+    <p class="imp-sum"><b>${all.length}</b> movimenti trovati nel file. <span id="impCount">${csvCountHtml(cs)}</span></p>
+    ${all.length ? (() => {
+      const out = all.filter((x) => x.type === 'expense');
+      const inc = all.filter((x) => x.type === 'income');
+      const tOut = sum(out, (x) => x.amount);
+      const tIn = sum(inc, (x) => x.amount);
+      const d = all.map((x) => x.date).sort();
+      return `<div class="imp-tot"><p class="small muted">Nel file, dal ${fmtDate(d[0])} al ${fmtDate(d[d.length - 1])}</p>
+        <div class="imp-tot-row"><span>Uscite (${out.length})</span><b>−${money(tOut)}</b></div>
+        <div class="imp-tot-row"><span>Entrate (${inc.length})</span><b class="good">+${money(tIn)}</b></div>
+        <div class="imp-tot-row"><span>Differenza</span><b class="${tIn - tOut >= 0 ? 'good' : ''}">${tIn - tOut >= 0 ? '+' : '−'}${money(Math.abs(tIn - tOut))}</b></div></div>`;
+    })() : ''}
     ${notes ? `<p class="small muted">${notes}</p>` : ''}
     ${items.length ? `<div class="btn-row"><button type="button" class="link" data-action="csv-all">Spunta tutti</button><button type="button" class="link" data-action="csv-none">Togli tutti</button></div>
       <div class="imp-list">${list}</div>` : `<p class="empty">${all.length ? 'Tutti i movimenti del file sono già in Formichina.' : 'Nessun movimento riconosciuto: controlla le colonne.'}</p>`}
@@ -1124,7 +1143,7 @@ function csvRefreshCount() {
   if (!cs) return;
   const { n, label } = csvCountText(cs);
   const c = $('#impCount');
-  if (c) c.innerHTML = `Ne importi <b>${n}</b>.`;
+  if (c) c.innerHTML = csvCountHtml(cs);
   const btn = sheet().querySelector('footer button[type=submit]');
   if (btn) btn.textContent = label;
 }

@@ -350,3 +350,6 @@ dialog#sheet::backdrop { background: rgba(20, 25, 20, .38); }
 .imp-sub { font-size: 13px; color: var(--ink-2); }
 .imp-row.twin .imp-sub { color: var(--warn, #b26b00); }
 .imp-amt { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+.imp-tot { margin: 8px 0 4px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2, transparent); }
+.imp-tot p { margin: 0 0 6px; }
+.imp-tot-row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
