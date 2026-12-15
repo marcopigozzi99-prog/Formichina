@@ -12,7 +12,7 @@ I dati restano nel browser del telefono. Nessun account, nessun server obbligato
 - **Accantonamenti** per le spese annuali (assicurazione, bollo, regali): la quota per ciclo è calcolata in automatico e le spese pagate da lì non toccano il budget giornaliero.
 - **Obiettivi di risparmio** con quota fissa e suggerimento per arrivare in tempo.
 - **Statistiche**: giorno per giorno, categorie, ultimi 6 cicli, giorno della settimana, chi ha speso.
-- **Import dell'estratto conto** dall'home banking in CSV o Excel (.xlsx, .xls), letto solo sul telefono: tutti i movimenti in un colpo, con regole di categorizzazione, senza doppioni se reimporti e con avviso per le spese già inserite a mano.
+- **Import dell'estratto conto** dall'home banking in CSV, Excel (.xlsx, .xls) o PDF, letto solo sul telefono: tutti i movimenti in un colpo, con regole di categorizzazione, senza doppioni se reimporti e con avviso per le spese già inserite a mano.
 - **Coppia**: più persone, e sincronizzazione facoltativa **cifrata sul telefono** tramite Firebase.
 - Backup JSON, export CSV per Excel, blocco con PIN, tema chiaro/scuro, funziona offline, promemoria serale nel calendario.
 
@@ -59,6 +59,7 @@ Aprire `.../Formichina/?action=add&amount=4,50&cat=Bar e ristoranti&note=Caffè`
 | `app.js` | interfaccia |
 | `csv.js` | lettura estratti conto CSV |
 | `xls.js` | lettura estratti conto Excel (.xlsx, .xls), senza librerie esterne |
+| `pdfread.js` | lettura estratti conto PDF (usa PDF.js di Mozilla: `pdf.min.mjs` e `pdf.worker.min.mjs`, licenza Apache 2.0, caricati solo quando scegli un PDF) |
 | `sync.js` | cifratura e Firebase |
 | `charts.js` | grafici SVG |
 

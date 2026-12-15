@@ -462,7 +462,7 @@ function renderMore() {
     <button class="row-btn" data-action="manage-rules"><span>Regole per l'import</span><span class="muted">${alive(state.rules).length} ›</span></button>
   </div>
   <div class="card"><h2>Importa dalla banca</h2>
-    <p class="small muted">Scarica l'estratto conto dall'home banking (CSV o Excel) e caricalo qui: vengono aggiunti tutti i movimenti nuovi. Se ricarichi lo stesso periodo, quelli già presenti vengono saltati. Il file viene letto solo su questo telefono, non viene inviato a nessuno.</p>
+    <p class="small muted">Scarica l'estratto conto dall'home banking (CSV, Excel o PDF) e caricalo qui: vengono aggiunti tutti i movimenti nuovi. Se ricarichi lo stesso periodo, quelli già presenti vengono saltati. Il file viene letto solo su questo telefono, non viene inviato a nessuno.</p>
     <button class="btn full" data-action="csv-start">Importa estratto conto</button>
   </div>
   <div class="card"><h2>Backup</h2>
@@ -987,7 +987,7 @@ function salaryLater() {
 function csvStart() {
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = '.csv,.txt,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  inp.accept = '.csv,.txt,.xls,.xlsx,.pdf,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   inp.onchange = async () => {
     const file = inp.files[0];
     if (!file) return;
@@ -996,7 +996,13 @@ function csvStart() {
     let delimiter = '';
     try {
       const buffer = await file.arrayBuffer();
-      ({ rows, kind } = await readSpreadsheet(buffer, decodeFile));
+      const head = new Uint8Array(buffer.slice(0, 5));
+      if (String.fromCharCode(...head) === '%PDF-') {
+        toast('Leggo il PDF…');
+        const { readPdf } = await import('./pdfread.js');
+        rows = await readPdf(buffer);
+        kind = 'pdf';
+      } else ({ rows, kind } = await readSpreadsheet(buffer, decodeFile));
       if (!rows) ({ rows, delimiter } = parseCSV(decodeFile(buffer)));
     } catch (err) {
       toast(err.message || 'File non leggibile', true);
@@ -1069,7 +1075,7 @@ async function csvMapping() {
       <span class="imp-sub">${fmtDate(x.date)} · ${esc(catById(cid)?.name || '')}${why}</span></span>
       <span class="imp-amt ${x.type === 'income' ? 'good' : ''}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</span></label>`;
   }).join('');
-  const source = cs.kind === 'xlsx' || cs.kind === 'xls' ? 'file Excel' : cs.kind === 'html' || cs.kind === 'xml2003' ? 'file Excel (tabella)' : `CSV, separatore «${cs.delimiter === '\t' ? 'tab' : esc(cs.delimiter)}»`;
+  const source = cs.kind === 'pdf' ? 'PDF' : cs.kind === 'xlsx' || cs.kind === 'xls' ? 'file Excel' : cs.kind === 'html' || cs.kind === 'xml2003' ? 'file Excel (tabella)' : `CSV, separatore «${cs.delimiter === '\t' ? 'tab' : esc(cs.delimiter)}»`;
   const notes = [
     already ? `${already} già importati prima (saltati)` : '',
     skippedIncome ? `${skippedIncome} entrate escluse` : '',
