@@ -364,3 +364,9 @@ dialog#sheet::backdrop { background: rgba(20, 25, 20, .38); }
 .stats4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 12px 0; }
 button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .ring-center .link.small { font-size: 13px; }
+.hero-top { display: flex; justify-content: flex-start; }
+.hero-top .hero-pick { justify-content: flex-start; margin: 0 0 4px; }
+.hero-lines { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; text-align: left; }
+.hero-line { font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-top: 1px solid var(--line); padding: 10px 2px; text-align: left; cursor: pointer; }
+.hero-line:first-child { border-top: 0; }
+.hero .link.small { font-size: 13px; margin-top: 4px; }

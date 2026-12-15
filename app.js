@@ -212,16 +212,17 @@ function renderToday() {
     { key: 'quota', label: 'Quota normale', value: money0(c.stable), sub: 'al giorno' },
     { key: 'serie', label: 'Serie', value: `${st} ${st === 1 ? 'giorno' : 'giorni'}`, sub: 'entro budget' },
   ];
-  let heroCenter;
-  if (main === 'saldo') {
-    heroCenter = bal
-      ? `<span class="label">Saldo del conto</span>${bigMoney(bal.value)}<button type="button" class="link small" data-action="balance-edit">partendo dal saldo del ${fmtDate(bal.since)} · correggi</button>`
-      : `<span class="label">Saldo del conto</span><button type="button" class="btn small" data-action="balance-edit">Inserisci il saldo</button><span class="muted small">lo trovi sull'app della banca</span>`;
-  } else if (main === 'ciclo') {
-    heroCenter = `<span class="label">Restano nel ciclo</span>${bigMoney(c.remaining)}<span class="muted small">per ${c.daysLeft} giorni</span>`;
-  } else {
-    heroCenter = `<span class="label">${c.leftToday >= 0 ? 'Puoi ancora spendere' : 'Oltre il budget'}</span>${bigMoney(c.leftToday)}<span class="muted small">su ${money(c.budgetToday)} di oggi</span>`;
-  }
+  // Nel cerchio solo la cifra della voce scelta; sotto, in piccolo, le altre due (toccandole vanno in grande)
+  const heroVal = { oggi: c.leftToday, saldo: bal ? bal.value : null, ciclo: c.remaining }[main];
+  const heroCenter = heroVal === null
+    ? '<button type="button" class="btn small" data-action="balance-edit">Inserisci il saldo</button>'
+    : bigMoney(heroVal);
+  const lineOf = (k) => {
+    if (k === 'oggi') return `${c.leftToday >= 0 ? 'Oggi puoi spendere' : 'Oggi sei oltre di'} <b>${money(Math.abs(c.leftToday))}</b> <span class="muted">su ${money(c.budgetToday)}</span>`;
+    if (k === 'saldo') return bal ? `Saldo del conto <b>${money(bal.value)}</b>` : 'Saldo del conto: <b>inseriscilo</b>';
+    return `Restano nel ciclo <b>${money(c.remaining)}</b> <span class="muted">per ${c.daysLeft} giorni</span>`;
+  };
+  const heroNote = main === 'saldo' && bal ? `<button type="button" class="link small" data-action="balance-edit">Calcolato dal saldo del ${fmtDate(bal.since)} · correggi</button>` : '';
 
   return `
   <section class="today">
@@ -229,14 +230,16 @@ function renderToday() {
       <p class="muted">${fmtDate(today, { long: true })} · ${daysToPay === 1 ? 'domani' : `tra ${daysToPay} giorni`} lo stipendio</p></div>
     ${banners.join('')}
     <div class="card hero">
-      <label class="hero-pick"><span class="sr-only">Cosa mostrare in grande</span><select data-local="heroMain" aria-label="Cosa mostrare in grande">
-        ${HERO_KEYS.map((k) => `<option value="${k}" ${main === k ? 'selected' : ''}>${HERO_LABEL[k]}</option>`).join('')}</select></label>
-      <div class="ring-wrap">${ring(main === 'ciclo' ? (c.base > 0 ? c.variableTotal / c.base : 2) : ratio)}
+      <div class="hero-top"><label class="hero-pick"><select data-local="heroMain" aria-label="Cosa mostrare in grande">
+        ${HERO_KEYS.map((k) => `<option value="${k}" ${main === k ? 'selected' : ''}>${HERO_LABEL[k]}</option>`).join('')}</select></label></div>
+      <div class="ring-wrap">${ring(main === 'saldo' ? 0 : main === 'ciclo' ? (c.base > 0 ? c.variableTotal / c.base : 2) : ratio)}
         <div class="ring-center">${heroCenter}</div>
       </div>
+      ${heroNote}
+      <div class="hero-lines">${HERO_KEYS.filter((k) => k !== main).map((k) => `<button type="button" class="hero-line" data-action="hero-main" data-key="${k}">${lineOf(k)}</button>`).join('')}</div>
       ${main === 'oggi' ? msg : ''}
     </div>
-    <div class="stats4">${tiles.filter((t) => t.key !== main).map((t) => `<button type="button" class="stat" data-action="hero-main" data-key="${t.key}" aria-label="Mostra in grande: ${esc(t.label)}"><span class="label">${t.label}</span><b>${t.value}</b><span class="muted small">${t.sub}</span></button>`).join('')}</div>
+    <div class="stats4">${tiles.filter((t) => t.key === 'quota' || t.key === 'serie').map((t) => `<div class="stat"><span class="label">${t.label}</span><b>${t.value}</b><span class="muted small">${t.sub}</span></div>`).join('')}</div>
     <div class="quick">${quick.map((q) => `<button class="chip" data-action="add" data-cat="${q.id}">${icon(q, 'sm')}${esc(q.name)}</button>`).join('')}</div>
     ${pace}
     <div class="card">
