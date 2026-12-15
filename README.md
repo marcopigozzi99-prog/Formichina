@@ -34,7 +34,11 @@ Installarla è importante: su iPhone, Safari può cancellare i dati dei siti non
 ### Aggiornare l'app
 Carica i file modificati e aumenta il numero in `sw.js` (es. da `formichina-v1.0.1` a `formichina-v1.0.2`). Al riavvio successivo l'app si aggiorna.
 
-## Sincronizzazione di coppia (facoltativa)
+## Account e sincronizzazione (facoltativi)
+
+Il modo semplice: *Altro → Account e sincronizzazione → Accedi* con la stessa email e password del Ricettario (stesso progetto Firebase), più una frase segreta della famiglia, uguale su tutti i telefoni. Su un telefono nuovo si può entrare subito dalla prima schermata con **Ho già un account: accedi**. La cifratura è la stessa descritta sotto.
+
+### Configurazione avanzata (progetto Firebase tuo)
 
 1. Su [console.firebase.google.com](https://console.firebase.google.com) usa il progetto del ricettario o creane uno nuovo.
 2. **Authentication → Metodo di accesso → Anonimo → Attiva**.

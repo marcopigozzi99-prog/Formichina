@@ -3,6 +3,60 @@
 import { sha256Hex } from './util.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
+
+// Progetto Firebase della famiglia (lo stesso del Ricettario): queste chiavi web sono pubbliche per natura,
+// i dati restano protetti dalle regole di Firestore e dalla cifratura sul telefono.
+export const FAMILY_FB = {
+  apiKey: 'AIzaSyCnd5RVqfp7tMSG8dRcwf8epWaDhEEqzFU',
+  authDomain: 'ricettario-famiglia-b5837.firebaseapp.com',
+  projectId: 'ricettario-famiglia-b5837',
+};
+
+async function loadFirebase(config) {
+  const [appMod, authMod, fsMod] = await Promise.all([
+    import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js'),
+  ]);
+  const name = 'formichina';
+  let app = appMod.getApps().find((a) => a.name === name);
+  if (app && app.options.projectId !== config.projectId) { await appMod.deleteApp(app); app = null; }
+  if (!app) app = appMod.initializeApp(config, name);
+  const auth = authMod.getAuth(app);
+  await auth.authStateReady();
+  return { app, auth, authMod, fsMod };
+}
+
+const AUTH_ERR = {
+  'auth/invalid-credential': 'Email o password sbagliate',
+  'auth/invalid-login-credentials': 'Email o password sbagliate',
+  'auth/wrong-password': 'Email o password sbagliate',
+  'auth/user-not-found': 'Non c\'è un account con questa email',
+  'auth/invalid-email': 'L\'email non è scritta bene',
+  'auth/email-already-in-use': 'Esiste già un account con questa email: tocca Accedi',
+  'auth/weak-password': 'La password deve avere almeno 6 caratteri',
+  'auth/too-many-requests': 'Troppi tentativi: riprova tra qualche minuto',
+  'auth/network-request-failed': 'Nessuna connessione a internet',
+};
+const authError = (e) => new Error(AUTH_ERR[e.code] || e.message || 'Accesso non riuscito');
+
+// Account email e password, lo stesso del Ricettario
+export async function accountSignIn(email, password, create = false) {
+  const { auth, authMod } = await loadFirebase(FAMILY_FB);
+  try {
+    const fn = create ? authMod.createUserWithEmailAndPassword : authMod.signInWithEmailAndPassword;
+    const cred = await fn(auth, email.trim(), password);
+    return cred.user.email;
+  } catch (e) { throw authError(e); }
+}
+
+export async function accountReset(email) {
+  const { auth, authMod } = await loadFirebase(FAMILY_FB);
+  auth.languageCode = 'it';
+  try { await authMod.sendPasswordResetEmail(auth, email.trim()); } catch (e) { throw authError(e); }
+}
+
+export async function accountSignOut() {
+  try { const { auth, authMod } = await loadFirebase(FAMILY_FB); await authMod.signOut(auth); } catch { /* offline: pazienza */ }
+}
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -76,17 +130,15 @@ export class Sync {
     this.pushing = Promise.resolve();
   }
 
-  async start({ config, docId, keyB64 }) {
+  async start({ config, docId, keyB64, account }) {
     this.keyB64 = keyB64;
     this.onStatus('connessione…');
-    const [appMod, authMod, fsMod] = await Promise.all([
-      import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js'),
-    ]);
+    const { app, auth, authMod, fsMod } = await loadFirebase(config || FAMILY_FB);
     this.fs = fsMod;
-    const name = 'formichina';
-    const app = appMod.getApps().find((a) => a.name === name) || appMod.initializeApp(config, name);
-    const auth = authMod.getAuth(app);
-    if (!auth.currentUser) await authMod.signInAnonymously(auth);
+    if (!auth.currentUser) {
+      if (account) throw new Error('accedi di nuovo con email e password');
+      await authMod.signInAnonymously(auth);
+    }
     const db = fsMod.getFirestore(app);
     this.ref = fsMod.doc(db, 'budgets', docId);
     this.unsub = fsMod.onSnapshot(this.ref, (snap) => this.handle(snap), (err) => this.onStatus('errore: ' + err.code));

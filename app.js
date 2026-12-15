@@ -14,7 +14,7 @@ import {
 import { ring, dailyChart, historyChart, weekdayChart } from './charts.js';
 import { decodeFile, parseCSV, guessHeaderRow, guessMapping, extract, applyRules, bankCategory, toCSV } from './csv.js';
 import { readSpreadsheet } from './xls.js';
-import { Sync, deriveSecret, parseFirebaseConfig } from './sync.js';
+import { Sync, deriveSecret, parseFirebaseConfig, accountSignIn, accountReset, accountSignOut, FAMILY_FB } from './sync.js';
 
 let state;
 let local;
@@ -473,10 +473,13 @@ function renderMore() {
       <button class="btn ghost small" data-action="import-json">Ripristina</button>
     </div>
   </div>
-  <div class="card"><h2>Sincronizzazione di coppia</h2>
-    <p class="small muted">Facoltativa. I dati vengono cifrati sul telefono con una frase segreta che conoscete solo voi; su Firebase arriva un blocco illeggibile.</p>
-    ${local.sync.enabled ? `<p>Stato: <b>${esc(syncStatus || 'in avvio')}</b></p><div class="btn-row"><button class="btn ghost small" data-action="sync-now">Sincronizza ora</button><button class="btn ghost small danger" data-action="sync-off">Disattiva</button></div>`
-      : '<button class="btn ghost full" data-action="sync-setup">Configura</button>'}
+  <div class="card"><h2>Account e sincronizzazione</h2>
+    ${local.sync.enabled ? `${local.sync.email ? `<p>Account: <b>${esc(local.sync.email)}</b></p>` : ''}<p>Stato: <b>${esc(syncStatus || 'in avvio')}</b></p>
+      ${syncStatus.startsWith('errore: accedi') ? '<button class="btn full" data-action="account-login">Accedi di nuovo</button>' : ''}
+      <div class="btn-row"><button class="btn ghost small" data-action="sync-now">Sincronizza ora</button><button class="btn ghost small danger" data-action="sync-off">${local.sync.account ? 'Esci' : 'Disattiva'}</button></div>`
+      : `<p class="small muted">Facoltativo. Entra con lo stesso account del Ricettario per avere i conti uguali sui telefoni di casa. I dati vengono cifrati sul telefono con una frase segreta che conoscete solo voi: su Firebase arriva un blocco illeggibile.</p>
+      <button class="btn full" data-action="account-login">Accedi</button>
+      <button class="link small" data-action="sync-setup">Configurazione avanzata (progetto Firebase tuo)</button>`}
   </div>
   <div class="card"><h2>Sicurezza e aspetto</h2>
     <button class="row-btn" data-action="pin"><span>Blocco con PIN</span><span class="muted">${local.pinHash ? 'attivo' : 'spento'} ›</span></button>
@@ -491,7 +494,7 @@ function renderMore() {
     <button class="row-btn" data-action="demo"><span>Carica dati di esempio</span><span class="muted">›</span></button>
     <button class="row-btn danger" data-action="wipe"><span>Cancella tutti i dati</span><span>›</span></button>
   </div>
-  <p class="small muted center">Formichina · nessun account, nessuna pubblicità, nessun tracciamento.<br>I dati sono salvati solo in questo browser.</p>
+  <p class="small muted center">Formichina · account facoltativo, nessuna pubblicità, nessun tracciamento.<br>I dati sono salvati in questo browser e, se accedi, cifrati online.</p>
   `;
 }
 
@@ -523,9 +526,10 @@ function renderOnboarding() {
   if (ui.ob === 0) {
     return `<section class="ob">
       <div class="ob-hero"><img class="logo" src="logo.svg" alt=""><h1>Formichina</h1><p>Ogni giorno ti dice quanto puoi spendere, senza collegare banca o carte.</p></div>
-      <ul class="ob-points"><li>I dati restano su questo telefono</li><li>Nessun account, nessuna pubblicità</li><li>Funziona anche offline</li></ul>
+      <ul class="ob-points"><li>I dati restano su questo telefono</li><li>Account facoltativo, nessuna pubblicità</li><li>Funziona anche offline</li></ul>
       <label class="field"><span>Come ti chiami?</span><input id="ob-name" value="${esc(d.name)}" maxlength="40" autocomplete="given-name" autocapitalize="words" enterkeyhint="next"></label>
       <button class="btn full" data-action="ob-next">Iniziamo</button>
+      <button class="btn ghost full" data-action="account-login">Ho già un account: accedi</button>
       <div class="btn-row center"><button class="link" data-action="demo">Prova con dati di esempio</button><button class="link" data-action="import-json">Ripristina un backup</button></div>
     </section>`;
   }
@@ -1240,6 +1244,33 @@ function showLock() {
   };
 }
 
+// ---------- Account (come nel Ricettario) ----------
+function openAccountLogin() {
+  openSheet('Accedi', `
+    <p class="small muted">Usa la stessa email e la stessa password del Ricettario. Se non hai ancora un account, scrivile e tocca <b>Crea account</b>.</p>
+    <label class="field"><span>Email</span><input name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" value="${esc(local.sync.email || '')}"></label>
+    <label class="field"><span>Password</span><input name="pw" type="password" autocomplete="current-password"></label>
+    <button type="button" class="link small" data-action="account-reset">Password dimenticata?</button>
+    <label class="field"><span>Frase segreta della famiglia (almeno 12 caratteri)</span><input name="pass" type="password" autocomplete="off"></label>
+    <label class="field"><span>Ripeti la frase</span><input name="pass2" type="password" autocomplete="off"></label>
+    <p class="small muted">La frase serve a cifrare i conti e non viene mai inviata. Usate la stessa su tutti i telefoni di casa: la scrivi una volta sola su ogni telefono. Se la perdete, i dati online non si recuperano (restano quelli sui telefoni).</p>`,
+  async (f, mode) => {
+    const create = mode === 'signup';
+    if (!/^\S+@\S+\.\S+$/.test((f.email || '').trim())) { toast('Scrivi la tua email', true); return false; }
+    if ((f.pw || '').length < 6) { toast('La password deve avere almeno 6 caratteri', true); return false; }
+    if ((f.pass || '').length < 12 || f.pass !== f.pass2) { toast('La frase deve avere almeno 12 caratteri e coincidere', true); return false; }
+    let email;
+    try { toast(create ? 'Creo l\'account…' : 'Accedo…'); email = await accountSignIn(f.email, f.pw, create); } catch (e) { toast(e.message, true); return false; }
+    toast('Preparo la chiave di cifratura…');
+    const { docId, keyB64 } = await deriveSecret(f.pass);
+    saveLocalAnd(() => { local.sync = { enabled: true, account: true, email, config: FAMILY_FB, docId, keyB64, lastSync: null }; });
+    await startSync();
+    render();
+    toast('Accesso fatto: i conti si sincronizzano');
+    return true;
+  }, { submitLabel: 'Accedi', extraButtons: '<button type="button" class="btn ghost" data-action="account-signup">Crea account</button>', focus: '[name=email]' });
+}
+
 // ---------- Sync ----------
 function openSyncSetup() {
   openSheet('Sincronizzazione di coppia', `
@@ -1275,7 +1306,8 @@ async function startSync() {
     onStatus: (s) => { syncStatus = s; if (!s.startsWith('errore') && !s.startsWith('connessione')) saveLocalAnd(() => { local.sync.lastSync = new Date().toISOString(); }); if (ui.tab === 'altro' || s.startsWith('errore')) render(); else { const d = $('#syncDot'); if (d) { d.classList.toggle('err', s.startsWith('errore')); d.title = 'Sincronizzazione: ' + s; } } },
     onRemote: async (remote) => {
       if (!remote) { sync.push(state); return; }
-      const merged = mergeStates(state, remote);
+      // telefono appena installato: prende i conti della famiglia così come sono, senza sovrascriverli con quelli vuoti
+      const merged = state.settings.onboarded ? mergeStates(state, remote) : migrate(remote);
       const changedLocal = stateFingerprint(merged) !== stateFingerprint(state);
       if (changedLocal) {
         state = merged;
@@ -1367,11 +1399,25 @@ document.addEventListener('click', async (e) => {
     case 'pin': openPin(); break;
     case 'persist': requestPersist(); break;
     case 'sync-setup': openSyncSetup(); break;
+    case 'account-login': openAccountLogin(); break;
+    case 'account-signup': {
+      if (el.disabled) break;
+      el.disabled = true;
+      try { const ok = await sheetSubmit?.(formData(sheet().querySelector('form')), 'signup'); if (ok) closeSheet(); } finally { el.disabled = false; }
+      break;
+    }
+    case 'account-reset': {
+      const email = sheet().querySelector('[name=email]')?.value || '';
+      if (!/^\S+@\S+\.\S+$/.test(email.trim())) { toast('Scrivi prima la tua email', true); break; }
+      try { await accountReset(email); toast('Ti abbiamo scritto un\'email per scegliere una nuova password (controlla anche lo spam)'); } catch (err) { toast(err.message, true); }
+      break;
+    }
     case 'sync-now': if (sync) { await sync.push(state); toast('Sincronizzato'); } else startSync(); break;
     case 'sync-off':
-      if (confirm('Disattivare la sincronizzazione su questo telefono? I dati locali restano.')) {
+      if (confirm(local.sync.account ? 'Uscire dall\'account su questo telefono? I dati restano sul telefono.' : 'Disattivare la sincronizzazione su questo telefono? I dati locali restano.')) {
         if (sync) sync.stop(); sync = null; syncStatus = '';
-        saveLocalAnd(() => { local.sync = { enabled: false, config: local.sync.config, docId: null, keyB64: null, lastSync: null }; });
+        if (local.sync.account) await accountSignOut();
+        saveLocalAnd(() => { local.sync = { enabled: false, config: local.sync.account ? null : local.sync.config, email: local.sync.email || null, docId: null, keyB64: null, lastSync: null }; });
         render();
       }
       break;
