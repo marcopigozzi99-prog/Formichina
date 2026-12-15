@@ -353,3 +353,14 @@ dialog#sheet::backdrop { background: rgba(20, 25, 20, .38); }
 .imp-tot { margin: 8px 0 4px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2, transparent); }
 .imp-tot p { margin: 0 0 6px; }
 .imp-tot-row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+
+/* Oggi: voce in grande a scelta + riquadri piccoli (toccandoli diventano la voce in grande) */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.card.hero { position: relative; }
+.hero-pick { display: flex; justify-content: center; margin: -4px 0 6px; }
+.hero-pick select { font-size: 16px; font-weight: 600; color: var(--ink-2); background: var(--surface-2, transparent); border: 1px solid var(--line); border-radius: 99px; padding: 6px 30px 6px 14px; min-height: 36px; appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.stats4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 12px 0; }
+button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.ring-center .link.small { font-size: 13px; }

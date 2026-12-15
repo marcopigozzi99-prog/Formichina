@@ -114,6 +114,41 @@ function render() {
 }
 
 // ================= OGGI =================
+const HERO_KEYS = ['oggi', 'saldo', 'ciclo'];
+const HERO_LABEL = { oggi: 'Puoi spendere oggi', saldo: 'Saldo del conto', ciclo: 'Restano nel ciclo' };
+
+// Saldo del conto: la cifra che hai inserito (presa dalla banca) più entrate e meno spese
+// registrate dopo quel giorno. Gli accantonamenti non contano: i soldi restano sul conto.
+function accountBalance(today = todayISO()) {
+  const b = state.settings.balance;
+  if (!b || typeof b.amount !== 'number' || !b.date) return null;
+  let v = b.amount;
+  for (const t of state.transactions) {
+    if (t.deleted || t.date <= b.date || t.date > today) continue;
+    if (t.type === 'income') v += t.amount;
+    else if (t.type === 'expense') v -= t.amount;
+  }
+  return { value: v, since: b.date };
+}
+
+function openBalance() {
+  const b = state.settings.balance;
+  const today = todayISO();
+  openSheet('Saldo del conto', `
+    <p>Scrivi quanto c'è sul conto adesso (lo vedi sull'app della banca). Da lì Formichina aggiunge le entrate e toglie le spese che registri.</p>
+    <label class="amount-field"><span class="cur">€</span><input name="amount" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="0,00" value="${b ? moneyPlain(Math.abs(b.amount)) : ''}" aria-label="Saldo"></label>
+    <label class="check"><input type="checkbox" name="neg" ${b && b.amount < 0 ? 'checked' : ''}> Il conto è in rosso</label>
+    <label class="field"><span>Saldo alla fine del giorno</span><input type="date" name="date" value="${b?.date || addDays(today, -1)}" max="${today}"></label>
+    <p class="small muted">Di solito conviene il saldo di ieri sera: le spese di oggi le registri tu o le importi. Se lo copi da un estratto conto, usa la data del "saldo finale".</p>`,
+  async (f) => {
+    const a = parseAmount(f.amount);
+    if (a === null) { toast('Inserisci il saldo', true); return false; }
+    updateSettings(state, { balance: { amount: f.neg ? -Math.abs(a) : Math.abs(a), date: f.date || today } });
+    await commit('Saldo aggiornato');
+    return true;
+  }, { submitLabel: 'Salva', extraButtons: b ? '<button type="button" class="btn ghost danger" data-action="balance-clear">Togli</button>' : '' });
+}
+
 function renderToday() {
   const today = todayISO();
   const c = computeCycle(state, today);
@@ -167,26 +202,41 @@ function renderToday() {
     banners.push(`<div class="banner soft"><span>I dati sono solo su questo telefono. Fai un backup.</span><button class="btn small ghost" data-action="export-json">Backup</button></div>`);
   }
 
+  // Voce in grande scelta da te (tendina o tocco su un riquadro); le altre vanno nei riquadri piccoli
+  const main = HERO_KEYS.includes(local.heroMain) ? local.heroMain : 'oggi';
+  const bal = accountBalance(today);
+  const tiles = [
+    { key: 'oggi', label: 'Puoi spendere oggi', value: money0(c.leftToday), sub: `su ${money0(c.budgetToday)}` },
+    { key: 'saldo', label: 'Saldo del conto', value: bal ? money0(bal.value) : 'Imposta', sub: bal ? `dal saldo del ${fmtDate(bal.since)}` : 'tocca qui' },
+    { key: 'ciclo', label: 'Restano nel ciclo', value: money0(c.remaining), sub: `${c.daysLeft} giorni` },
+    { key: 'quota', label: 'Quota normale', value: money0(c.stable), sub: 'al giorno' },
+    { key: 'serie', label: 'Serie', value: `${st} ${st === 1 ? 'giorno' : 'giorni'}`, sub: 'entro budget' },
+  ];
+  let heroCenter;
+  if (main === 'saldo') {
+    heroCenter = bal
+      ? `<span class="label">Saldo del conto</span>${bigMoney(bal.value)}<button type="button" class="link small" data-action="balance-edit">partendo dal saldo del ${fmtDate(bal.since)} · correggi</button>`
+      : `<span class="label">Saldo del conto</span><button type="button" class="btn small" data-action="balance-edit">Inserisci il saldo</button><span class="muted small">lo trovi sull'app della banca</span>`;
+  } else if (main === 'ciclo') {
+    heroCenter = `<span class="label">Restano nel ciclo</span>${bigMoney(c.remaining)}<span class="muted small">per ${c.daysLeft} giorni</span>`;
+  } else {
+    heroCenter = `<span class="label">${c.leftToday >= 0 ? 'Puoi ancora spendere' : 'Oltre il budget'}</span>${bigMoney(c.leftToday)}<span class="muted small">su ${money(c.budgetToday)} di oggi</span>`;
+  }
+
   return `
   <section class="today">
     <div class="greet"><h1>${hello}${name}</h1>
       <p class="muted">${fmtDate(today, { long: true })} · ${daysToPay === 1 ? 'domani' : `tra ${daysToPay} giorni`} lo stipendio</p></div>
     ${banners.join('')}
     <div class="card hero">
-      <div class="ring-wrap">${ring(ratio)}
-        <div class="ring-center">
-          <span class="label">${c.leftToday >= 0 ? 'Puoi ancora spendere' : 'Oltre il budget'}</span>
-          ${bigMoney(c.leftToday)}
-          <span class="muted small">su ${money(c.budgetToday)} di oggi</span>
-        </div>
+      <label class="hero-pick"><span class="sr-only">Cosa mostrare in grande</span><select data-local="heroMain" aria-label="Cosa mostrare in grande">
+        ${HERO_KEYS.map((k) => `<option value="${k}" ${main === k ? 'selected' : ''}>${HERO_LABEL[k]}</option>`).join('')}</select></label>
+      <div class="ring-wrap">${ring(main === 'ciclo' ? (c.base > 0 ? c.variableTotal / c.base : 2) : ratio)}
+        <div class="ring-center">${heroCenter}</div>
       </div>
-      ${msg}
+      ${main === 'oggi' ? msg : ''}
     </div>
-    <div class="stats3">
-      <div class="stat"><span class="label">Restano nel ciclo</span><b>${money0(c.remaining)}</b><span class="muted small">${c.daysLeft} giorni</span></div>
-      <div class="stat"><span class="label">Quota normale</span><b>${money0(c.stable)}</b><span class="muted small">al giorno</span></div>
-      <div class="stat"><span class="label">Serie</span><b>${st} ${st === 1 ? 'giorno' : 'giorni'}</b><span class="muted small">entro budget</span></div>
-    </div>
+    <div class="stats4">${tiles.filter((t) => t.key !== main).map((t) => `<button type="button" class="stat" data-action="hero-main" data-key="${t.key}" aria-label="Mostra in grande: ${esc(t.label)}"><span class="label">${t.label}</span><b>${t.value}</b><span class="muted small">${t.sub}</span></button>`).join('')}</div>
     <div class="quick">${quick.map((q) => `<button class="chip" data-action="add" data-cat="${q.id}">${icon(q, 'sm')}${esc(q.name)}</button>`).join('')}</div>
     ${pace}
     <div class="card">
@@ -1420,6 +1470,14 @@ document.addEventListener('click', async (e) => {
     case 'person-delete': if (confirm('Eliminare la persona? I suoi movimenti restano.')) { remove(state, 'people', editing); if (local.personId === editing) saveLocalAnd(() => { local.personId = 'p-me'; }); closeSheet(); await commit('Eliminata'); } break;
     case 'csv-start': csvStart(); break;
     case 'salary-ask': askSalary(true); break;
+    case 'balance-edit': openBalance(); break;
+    case 'balance-clear': updateSettings(state, { balance: null }); closeSheet(); await commit('Saldo tolto'); break;
+    case 'hero-main': {
+      const k = el.dataset.key;
+      if (k === 'saldo' && !accountBalance()) { openBalance(); break; }
+      if (HERO_KEYS.includes(k)) { saveLocalAnd(() => { local.heroMain = k; }); render(); }
+      break;
+    }
     case 'salary-later': salaryLater(); break;
     case 'csv-all': csvPickAll(true); break;
     case 'csv-none': csvPickAll(false); break;
