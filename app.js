@@ -11,7 +11,7 @@ import {
   FREQ, cycleFor, prevCycle, computeCycle, generate, refreshPotQuota, dailySeries, streak, cycleHistory,
   weekdayAverages, potBalance, fundQuota, goalSuggestion, nextDue, isVariable,
 } from './calc.js';
-import { ring, dailyChart, historyChart, weekdayChart } from './charts.js';
+import { ring, dailyChart, historyChart, weekdayChart, balanceChart } from './charts.js';
 import { decodeFile, parseCSV, guessHeaderRow, guessMapping, extract, applyRules, bankCategory, toCSV } from './csv.js';
 import { readSpreadsheet } from './xls.js';
 import { Sync, deriveSecret, parseFirebaseConfig, accountSignIn, accountReset, accountSignOut, FAMILY_FB } from './sync.js';
@@ -131,6 +131,23 @@ function accountBalance(today = todayISO()) {
   return { value: v, since: b.date };
 }
 
+// Saldo a fine giornata negli ultimi `days` giorni, ricostruito dai movimenti
+function balanceSeries(bal, today, days = 30) {
+  const net = new Map();
+  for (const t of state.transactions) {
+    if (t.deleted || t.date > today || (t.type !== 'income' && t.type !== 'expense')) continue;
+    net.set(t.date, (net.get(t.date) || 0) + (t.type === 'income' ? t.amount : -t.amount));
+  }
+  const out = [];
+  let v = bal.value;
+  for (let i = 0; i < days; i++) {
+    const d = addDays(today, -i);
+    out.push({ date: d, value: v });
+    v -= net.get(d) || 0;
+  }
+  return out.reverse();
+}
+
 function openBalance() {
   const b = state.settings.balance;
   const today = todayISO();
@@ -147,6 +164,19 @@ function openBalance() {
     await commit('Saldo aggiornato');
     return true;
   }, { submitLabel: 'Salva', extraButtons: b ? '<button type="button" class="btn ghost danger" data-action="balance-clear">Togli</button>' : '' });
+}
+
+// Saldo in grande, come nelle app delle banche: cifra, variazione del mese e andamento
+function balanceHero(bal, today) {
+  const series = balanceSeries(bal, today, 30);
+  const delta = bal.value - series[0].value;
+  const up = delta >= 0;
+  return `<div class="bal-hero">
+    <span class="label">Saldo disponibile</span>
+    <div class="bal-amount">${bigMoney(bal.value)}</div>
+    <span class="bal-delta ${delta === 0 ? '' : up ? 'up' : 'down'}">${delta === 0 ? '= invariato' : `${up ? '▲ +' : '▼ −'}${money(Math.abs(delta))}`} <span class="muted">negli ultimi 30 giorni</span></span>
+    ${balanceChart(series)}
+  </div>`;
 }
 
 function renderToday() {
@@ -222,7 +252,7 @@ function renderToday() {
     if (k === 'saldo') return bal ? `Saldo del conto <b>${money(bal.value)}</b>` : 'Saldo del conto: <b>inseriscilo</b>';
     return `Restano nel ciclo <b>${money(c.remaining)}</b> <span class="muted">per ${c.daysLeft} giorni</span>`;
   };
-  const heroNote = main === 'saldo' && bal ? `<button type="button" class="link small" data-action="balance-edit">Calcolato dal saldo del ${fmtDate(bal.since)} · correggi</button>` : '';
+  const heroNote = main === 'saldo' && bal ? `<button type="button" class="link small bal-note" data-action="balance-edit">Calcolato dal saldo del ${fmtDate(bal.since)} · correggi</button>` : '';
 
   return `
   <section class="today">
@@ -232,9 +262,9 @@ function renderToday() {
     <div class="card hero">
       <div class="hero-top"><label class="hero-pick"><select data-local="heroMain" aria-label="Cosa mostrare in grande">
         ${HERO_KEYS.map((k) => `<option value="${k}" ${main === k ? 'selected' : ''}>${HERO_LABEL[k]}</option>`).join('')}</select></label></div>
-      <div class="ring-wrap">${ring(main === 'saldo' ? 0 : main === 'ciclo' ? (c.base > 0 ? c.variableTotal / c.base : 2) : ratio)}
+      ${main === 'saldo' && bal ? balanceHero(bal, today) : `<div class="ring-wrap">${ring(main === 'ciclo' ? (c.base > 0 ? c.variableTotal / c.base : 2) : ratio)}
         <div class="ring-center">${heroCenter}</div>
-      </div>
+      </div>`}
       ${heroNote}
       <div class="hero-lines">${HERO_KEYS.filter((k) => k !== main).map((k) => `<button type="button" class="hero-line" data-action="hero-main" data-key="${k}">${lineOf(k)}</button>`).join('')}</div>
       ${main === 'oggi' ? msg : ''}

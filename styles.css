@@ -370,3 +370,20 @@ button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; 
 .hero-line { font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-top: 1px solid var(--line); padding: 10px 2px; text-align: left; cursor: pointer; }
 .hero-line:first-child { border-top: 0; }
 .hero .link.small { font-size: 13px; margin-top: 4px; }
+
+/* Saldo del conto in grande: stile app bancarie */
+.bal-hero { text-align: left; padding: 6px 2px 0; }
+.bal-hero .label { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); font-weight: 600; }
+.bal-amount { margin: 2px 0 6px; }
+.bal-amount .bm-int { font-size: 52px; }
+.bal-delta { display: inline-flex; gap: 6px; align-items: baseline; font-size: 14px; font-weight: 600; padding: 4px 10px; border-radius: 99px; background: var(--surface-2, rgba(0,0,0,.04)); }
+.bal-delta.up { color: var(--good); background: color-mix(in srgb, var(--good) 12%, transparent); }
+.bal-delta.down { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.bal-delta .muted { font-weight: 500; }
+.bal-chart { display: block; width: 100%; height: auto; margin-top: 14px; overflow: visible; }
+.bal-line { fill: none; stroke: var(--brand); stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.bal-stop1 { stop-color: var(--brand); stop-opacity: .22; }
+.bal-stop2 { stop-color: var(--brand); stop-opacity: 0; }
+.bal-dot { fill: var(--brand); stroke: var(--surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.bal-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.hero .bal-note { display: block; text-align: left; margin: 8px 2px 0; }

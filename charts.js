@@ -90,3 +90,36 @@ export function weekdayChart(values) {
       <text x="${(x + bw * 0.32).toFixed(1)}" y="${H - 5}" class="axis${wd === top ? ' axis-strong' : ''}" text-anchor="middle">${WEEKDAYS_SHORT[wd]}</text>`;
   }).join('')}</svg>`;
 }
+
+// Andamento del saldo (area morbida, stile app bancarie): punti { date, value } in centesimi
+export function balanceChart(points) {
+  const W = 320, H = 92, T = 8, B = 18;
+  const vals = points.map((p) => p.value);
+  let min = Math.min(...vals);
+  let max = Math.max(...vals);
+  if (max - min < 1000) { max += 500; min -= 500; } // conto quasi fermo: linea al centro
+  const n = points.length;
+  const x = (i) => (n > 1 ? (i / (n - 1)) * W : W / 2);
+  const y = (v) => T + (H - T - B) * (1 - (v - min) / (max - min));
+  const pts = points.map((p, i) => [x(i), y(p.value)]);
+  // curva morbida "monotona": non inventa salite o discese che non ci sono
+  const m = pts.map(() => 0);
+  const dx = [], sl = [];
+  for (let i = 0; i < pts.length - 1; i++) { dx[i] = pts[i + 1][0] - pts[i][0]; sl[i] = (pts[i + 1][1] - pts[i][1]) / (dx[i] || 1); }
+  for (let i = 1; i < pts.length - 1; i++) m[i] = sl[i - 1] * sl[i] <= 0 ? 0 : (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / sl[i - 1] + (dx[i] + 2 * dx[i - 1]) / sl[i]);
+  if (pts.length > 1) { m[0] = sl[0]; m[pts.length - 1] = sl[pts.length - 2]; }
+  let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const h = dx[i] / 3;
+    d += `C${(pts[i][0] + h).toFixed(1)} ${(pts[i][1] + m[i] * h).toFixed(1)} ${(pts[i + 1][0] - h).toFixed(1)} ${(pts[i + 1][1] - m[i + 1] * h).toFixed(1)} ${pts[i + 1][0].toFixed(1)} ${pts[i + 1][1].toFixed(1)}`;
+  }
+  const last = pts[pts.length - 1];
+  const fmt = (iso) => { const dt = fromISO(iso); return `${dt.getDate()}/${dt.getMonth() + 1}`; };
+  return `<svg class="bal-chart" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+    <defs><linearGradient id="balFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="bal-stop1"/><stop offset="1" class="bal-stop2"/></linearGradient></defs>
+    <path d="${d} L${W} ${H - B} L0 ${H - B} Z" fill="url(#balFill)"/>
+    <path d="${d}" class="bal-line"/>
+    <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="4" class="bal-dot"/>
+  </svg>
+  <div class="bal-axis"><span>${fmt(points[0].date)}</span><span>oggi</span></div>`;
+}
