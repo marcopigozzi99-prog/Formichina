@@ -7,12 +7,12 @@ I dati restano nel browser del telefono. Nessun account, nessun server obbligato
 
 - **Budget di oggi**: entrate del ciclo − spese fisse − accantonamenti − risparmio − spese già fatte, diviso i giorni che mancano allo stipendio. Se oggi spendi meno, domani hai di più; se sfori, la differenza si spalma sui giorni seguenti.
 - **Ciclo dello stipendio** (es. dal 27 al 26), non il mese solare.
-- **Spese ed entrate fisse** che si registrano da sole (mensili, bimestrali, trimestrali, semestrali, annuali).
+- **Spese ed entrate fisse** che si registrano da sole (mensili, bimestrali, trimestrali, semestrali, annuali). Il giorno dello stipendio l'app chiede quanto è arrivato davvero (si può rimandare: lo richiede i giorni dopo finché non lo inserisci).
 - **Buste**: limite per categoria con indicatore di dove dovresti essere oggi.
 - **Accantonamenti** per le spese annuali (assicurazione, bollo, regali): la quota per ciclo è calcolata in automatico e le spese pagate da lì non toccano il budget giornaliero.
 - **Obiettivi di risparmio** con quota fissa e suggerimento per arrivare in tempo.
 - **Statistiche**: giorno per giorno, categorie, ultimi 6 cicli, giorno della settimana, chi ha speso.
-- **Import CSV** dall'home banking (letto solo sul telefono), con regole di categorizzazione e controllo dei duplicati.
+- **Import dell'estratto conto** dall'home banking in CSV o Excel (.xlsx, .xls), letto solo sul telefono: tutti i movimenti in un colpo, con regole di categorizzazione, senza doppioni se reimporti e con avviso per le spese già inserite a mano.
 - **Coppia**: più persone, e sincronizzazione facoltativa **cifrata sul telefono** tramite Firebase.
 - Backup JSON, export CSV per Excel, blocco con PIN, tema chiaro/scuro, funziona offline, promemoria serale nel calendario.
 
@@ -57,7 +57,8 @@ Aprire `.../Formichina/?action=add&amount=4,50&cat=Bar e ristoranti&note=Caffè`
 | `calc.js` | ciclo, voci fisse, quote di accantonamento, budget giornaliero, statistiche |
 | `store.js` | dati, salvataggio in IndexedDB, unione per la sync, dati di esempio |
 | `app.js` | interfaccia |
-| `csv.js` | lettura estratti conto |
+| `csv.js` | lettura estratti conto CSV |
+| `xls.js` | lettura estratti conto Excel (.xlsx, .xls), senza librerie esterne |
 | `sync.js` | cifratura e Firebase |
 | `charts.js` | grafici SVG |
 

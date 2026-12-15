@@ -100,7 +100,10 @@ export function goalSuggestion(state, goal, cyc) {
 
 // ---------- Generazione automatica ----------
 // Crea i movimenti ricorrenti scaduti e le quote di accantonamento/risparmio del ciclo corrente.
-export function generate(state, today = todayISO()) {
+// Le entrate fisse (es. lo stipendio) nascono con la cifra prevista e "da confermare" (pending):
+// l'app chiede poi quanto è arrivato davvero. Con opts.ask = false (onboarding, voce appena
+// aggiunta, dati di esempio) non si chiede nulla.
+export function generate(state, today = todayISO(), opts = {}) {
   let changed = 0;
   const cyc = cycleFor(today, state.settings.payday);
   const have = new Set(state.transactions.filter((t) => t.recurringId).map((t) => t.recurringId + '|' + t.date));
@@ -113,6 +116,7 @@ export function generate(state, today = todayISO()) {
       upsert(state, 'transactions', {
         type: r.type, amount: r.amount, date, categoryId: r.categoryId, note: r.name,
         recurringId: r.id, personId: r.personId || 'p-me', auto: true,
+        ...(r.type === 'income' && r.ask !== false && opts.ask !== false ? { pending: true } : {}),
       });
       have.add(r.id + '|' + date);
       changed++;
