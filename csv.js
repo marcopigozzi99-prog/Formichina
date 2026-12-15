@@ -1,4 +1,4 @@
-// Lettura degli estratti conto CSV dell'home banking, tutto in locale nel browser.
+// Lettura degli estratti conto (CSV) dell'home banking, tutto in locale nel browser.
 import { parseAmount, pad, sha256Hex } from './util.js';
 
 export function decodeFile(buffer) {
@@ -8,12 +8,12 @@ export function decodeFile(buffer) {
 }
 
 export function detectDelimiter(text) {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim()).slice(0, 20);
+  const lines = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).slice(0, 20);
   const cands = [';', ',', '\t', '|'];
   let best = ';';
   let bestScore = -1;
   for (const d of cands) {
-    const counts = lines.map((l) => splitLine(l, d).length);
+    const counts = lines.map((l) => splitRecords(l, d)[0]?.length || 0);
     const max = Math.max(...counts);
     const score = counts.filter((c) => c === max).length * (max > 1 ? max : 0);
     if (score > bestScore) { bestScore = score; best = d; }
@@ -21,36 +21,42 @@ export function detectDelimiter(text) {
   return best;
 }
 
-function splitLine(line, d) {
-  const out = [];
+// Divide il testo in righe e colonne. Le virgolette contano solo a inizio campo
+// (così una descrizione con un " isolato non "mangia" le righe seguenti) e gli a capo
+// possono essere \n, \r\n o \r da solo (CSV salvati da Excel per Mac).
+function splitRecords(text, d) {
+  const rows = [];
+  let row = [];
   let cur = '';
   let q = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+  let start = true;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
     if (q) {
-      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; }
       else if (ch === '"') q = false;
       else cur += ch;
-    } else if (ch === '"') q = true;
-    else if (ch === d) { out.push(cur); cur = ''; }
-    else cur += ch;
+      continue;
+    }
+    if (ch === '"' && start && !cur.trim()) { q = true; cur = ''; start = false; continue; }
+    if (ch === d) { row.push(cur); cur = ''; start = true; continue; }
+    if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cur);
+      rows.push(row);
+      row = []; cur = ''; start = true;
+      continue;
+    }
+    cur += ch;
+    if (ch !== ' ') start = false;
   }
-  out.push(cur);
-  return out.map((c) => c.trim());
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.map((r) => r.map((c) => c.trim()));
 }
 
 export function parseCSV(text, delimiter) {
   const d = delimiter || detectDelimiter(text);
-  // gestisce i ritorni a capo dentro le virgolette
-  const rows = [];
-  let buf = '';
-  let quotes = 0;
-  for (const line of text.split(/\r?\n/)) {
-    buf = buf ? buf + '\n' + line : line;
-    quotes += (line.match(/"/g) || []).length;
-    if (quotes % 2 === 0) { if (buf.trim()) rows.push(splitLine(buf, d)); buf = ''; quotes = 0; }
-  }
-  if (buf.trim()) rows.push(splitLine(buf, d));
+  const rows = splitRecords(text, d).filter((r) => r.some((c) => c));
   return { rows, delimiter: d };
 }
 
@@ -129,8 +135,12 @@ export function guessMapping(rows, headerRow) {
 }
 
 // Restituisce i movimenti normalizzati: { date, amount (centesimi, positivo), type, desc, key }
+// Se nello stesso file ci sono due movimenti identici (es. due caffè lo stesso giorno),
+// il secondo riceve una chiave diversa: così si importano tutti e due, e reimportando
+// lo stesso estratto (o uno che si sovrappone) non si creano doppioni.
 export async function extract(rows, headerRow, map) {
   const out = [];
+  const seen = new Map();
   for (let i = headerRow + 1; i < rows.length; i++) {
     const r = rows[i];
     const date = parseDate(r[map.date]);
@@ -144,8 +154,11 @@ export async function extract(rows, headerRow, map) {
       else if (cre) amt = Math.abs(cre);
     }
     if (amt === null || amt === 0) continue;
-    const desc = (map.desc >= 0 ? r[map.desc] : '').replace(/\s+/g, ' ').trim();
-    const key = (await sha256Hex(`${date}|${amt}|${desc.toLowerCase()}`)).slice(0, 24);
+    const desc = String((map.desc >= 0 ? r[map.desc] : '') || '').replace(/\s+/g, ' ').trim();
+    const base = `${date}|${amt}|${desc.toLowerCase()}`;
+    const n = seen.get(base) || 0;
+    seen.set(base, n + 1);
+    const key = (await sha256Hex(n ? `${base}|${n}` : base)).slice(0, 24);
     out.push({ date, amount: Math.abs(amt), type: amt < 0 ? 'expense' : 'income', desc, key });
   }
   return out;

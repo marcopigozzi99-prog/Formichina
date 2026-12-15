@@ -339,3 +339,14 @@ dialog#sheet::backdrop { background: rgba(20, 25, 20, .38); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .hero.center { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+
+/* Import estratto conto: elenco completo con spunte */
+.imp-sum { margin: 14px 0 4px; }
+.imp-list { margin-top: 6px; border-top: 1px solid var(--line); }
+.imp-row { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.imp-row input { width: 22px; height: 22px; accent-color: var(--brand); flex: none; }
+.imp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.imp-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-sub { font-size: 13px; color: var(--ink-2); }
+.imp-row.twin .imp-sub { color: var(--warn, #b26b00); }
+.imp-amt { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }

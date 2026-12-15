@@ -13,6 +13,7 @@ import {
 } from './calc.js';
 import { ring, dailyChart, historyChart, weekdayChart } from './charts.js';
 import { decodeFile, parseCSV, guessHeaderRow, guessMapping, extract, applyRules, toCSV } from './csv.js';
+import { readSpreadsheet } from './xls.js';
 import { Sync, deriveSecret, parseFirebaseConfig } from './sync.js';
 
 let state;
@@ -456,8 +457,8 @@ function renderMore() {
     <button class="row-btn" data-action="manage-rules"><span>Regole per l'import</span><span class="muted">${alive(state.rules).length} ›</span></button>
   </div>
   <div class="card"><h2>Importa dalla banca</h2>
-    <p class="small muted">Scarica l'estratto conto in CSV dall'home banking e caricalo qui. Il file viene letto solo su questo telefono, non viene inviato a nessuno.</p>
-    <button class="btn full" data-action="csv-start">Importa file CSV</button>
+    <p class="small muted">Scarica l'estratto conto dall'home banking (CSV o Excel) e caricalo qui: vengono aggiunti tutti i movimenti nuovi. Se ricarichi lo stesso periodo, quelli già presenti vengono saltati. Il file viene letto solo su questo telefono, non viene inviato a nessuno.</p>
+    <button class="btn full" data-action="csv-start">Importa estratto conto</button>
   </div>
   <div class="card"><h2>Backup</h2>
     <p class="small muted">${nTx} movimenti. Ultimo backup: ${local.lastBackup ? fmtDate(local.lastBackup.slice(0, 10), { year: true }) : 'mai'}.</p>
@@ -914,39 +915,82 @@ function openPerson(p = null) {
   sheet().dataset.editing = p?.id || '';
 }
 
-// ---------- Import CSV ----------
+// ---------- Import estratto conto (CSV o Excel) ----------
 function csvStart() {
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = '.csv,.txt,text/csv';
+  inp.accept = '.csv,.txt,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   inp.onchange = async () => {
     const file = inp.files[0];
     if (!file) return;
-    const text = decodeFile(await file.arrayBuffer());
-    const { rows, delimiter } = parseCSV(text);
+    let rows;
+    let kind;
+    let delimiter = '';
+    try {
+      const buffer = await file.arrayBuffer();
+      ({ rows, kind } = await readSpreadsheet(buffer, decodeFile));
+      if (!rows) ({ rows, delimiter } = parseCSV(decodeFile(buffer)));
+    } catch (err) {
+      toast(err.message || 'File non leggibile', true);
+      return;
+    }
     if (rows.length < 2) { toast('File vuoto o non riconosciuto', true); return; }
     const headerRow = guessHeaderRow(rows);
-    ui.csv = { rows, delimiter, headerRow, map: guessMapping(rows, headerRow), name: file.name, onlyExpenses: true, defaultCat: fallbackCat('expense').id };
+    ui.csv = { rows, kind, delimiter, headerRow, map: guessMapping(rows, headerRow), name: file.name, onlyExpenses: true, defaultCat: fallbackCat('expense').id, pick: new Map() };
     csvMapping();
   };
   inp.click();
+}
+
+// Movimenti già inseriti a mano (o voci fisse) con lo stesso importo e data vicina:
+// la banca di solito registra il pagamento lo stesso giorno o qualche giorno dopo.
+function findManualTwins(items) {
+  const pool = state.transactions.filter((t) => !t.deleted && !t.importKey && (t.type === 'expense' || t.type === 'income'));
+  const used = new Set();
+  for (const x of items) {
+    const twin = pool.find((t) => !used.has(t.id) && t.type === x.type && t.amount === x.amount
+      && diffDays(t.date, x.date) >= -1 && diffDays(t.date, x.date) <= 4);
+    if (twin) { used.add(twin.id); x.twin = twin; } else x.twin = null;
+  }
+}
+
+const csvPicked = (cs, x) => (cs.pick.has(x.key) ? cs.pick.get(x.key) : !x.twin);
+
+function csvCountText(cs) {
+  const n = cs.items.filter((x) => csvPicked(cs, x)).length;
+  return { n, label: `Importa ${n}` };
 }
 
 async function csvMapping() {
   const cs = ui.csv;
   const header = cs.rows[cs.headerRow] || [];
   const colOpts = (sel) => `<option value="-1">—</option>${header.map((h, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${esc(h || 'colonna ' + (i + 1))}</option>`).join('')}`;
-  const items = await extract(cs.rows, cs.headerRow, cs.map);
+  const all = await extract(cs.rows, cs.headerRow, cs.map);
   const known = new Set(state.transactions.filter((t) => t.importKey && !t.deleted).map((t) => t.importKey));
-  const fresh = items.filter((x) => !known.has(x.key) && (!cs.onlyExpenses || x.type === 'expense'));
-  cs.items = fresh;
+  const already = all.filter((x) => known.has(x.key)).length;
+  const fresh = all.filter((x) => !known.has(x.key));
+  const items = fresh.filter((x) => !cs.onlyExpenses || x.type === 'expense');
+  const skippedIncome = fresh.length - items.length;
+  findManualTwins(items);
+  cs.items = items;
+  const twins = items.filter((x) => x.twin).length;
   const rules = alive(state.rules);
-  const preview = fresh.slice(0, 8).map((x) => {
+  const list = items.map((x) => {
     const cid = x.type === 'expense' ? applyRules(x.desc, rules, cs.defaultCat) : fallbackCat('income').id;
-    return `<tr><td>${fmtDate(x.date)}</td><td class="desc">${esc(x.desc.slice(0, 40))}</td><td>${esc(catById(cid)?.icon || '')}</td><td class="${x.type === 'income' ? 'good' : ''}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</td></tr>`;
+    return `<label class="imp-row${x.twin ? ' twin' : ''}"><input type="checkbox" data-csv-pick="${x.key}" ${csvPicked(cs, x) ? 'checked' : ''}>
+      <span class="imp-main"><span class="imp-desc">${esc(catById(cid)?.icon || '')} ${esc(x.desc.slice(0, 60) || '(senza descrizione)')}</span>
+      <span class="imp-sub">${fmtDate(x.date)}${x.twin ? ` · già inserita a mano: «${esc(txLabel(x.twin).slice(0, 30))}» del ${fmtDate(x.twin.date)}` : ''}</span></span>
+      <span class="imp-amt ${x.type === 'income' ? 'good' : ''}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</span></label>`;
   }).join('');
+  const source = cs.kind === 'xlsx' || cs.kind === 'xls' ? 'file Excel' : cs.kind === 'html' || cs.kind === 'xml2003' ? 'file Excel (tabella)' : `CSV, separatore «${cs.delimiter === '\t' ? 'tab' : esc(cs.delimiter)}»`;
+  const notes = [
+    already ? `${already} già importati prima (saltati)` : '',
+    skippedIncome ? `${skippedIncome} entrate escluse` : '',
+    twins ? `${twins} sembrano già inseriti a mano (non spuntati)` : '',
+  ].filter(Boolean).join(' · ');
+  const { n, label } = csvCountText(cs);
   openSheet('Importa estratto conto', `
-    <p class="small muted">${esc(cs.name)} · ${cs.rows.length} righe · separatore «${cs.delimiter === '\t' ? 'tab' : esc(cs.delimiter)}»</p>
+    <p class="small muted">${esc(cs.name)} · ${source} · ${cs.rows.length} righe</p>
     <label class="field"><span>Riga con le intestazioni</span><select data-csv="headerRow">${cs.rows.slice(0, 30).map((r, i) => `<option value="${i}" ${cs.headerRow === i ? 'selected' : ''}>${i + 1}: ${esc(r.filter(Boolean).join(' | ').slice(0, 50))}</option>`).join('')}</select></label>
     <div class="grid2">
       <label class="field"><span>Data</span><select data-csv="map.date">${colOpts(cs.map.date)}</select></label>
@@ -957,24 +1001,44 @@ async function csvMapping() {
       <label class="field"><span>Categoria se nessuna regola</span><select data-csv="defaultCat">${catsOf('expense').map((c) => `<option value="${c.id}" ${cs.defaultCat === c.id ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}</select></label>
     </div>
     <label class="check"><input type="checkbox" data-csv="onlyExpenses" ${cs.onlyExpenses ? 'checked' : ''}> Importa solo le uscite (le entrate fisse sono già nel piano)</label>
-    <p><b>${fresh.length}</b> movimenti nuovi${items.length - fresh.length ? `, ${items.length - fresh.length} esclusi o già importati` : ''}.</p>
-    ${preview ? `<table class="tbl preview"><tbody>${preview}</tbody></table>` : '<p class="empty">Nessun movimento riconosciuto: controlla le colonne.</p>'}
-    <p class="small muted">Attenzione: se nell'estratto ci sono anche affitto, bollette o stipendio già presenti come voci fisse, deselezionali dopo l'import o eliminali, per non contarli due volte.</p>`,
+    <p class="imp-sum"><b>${all.length}</b> movimenti trovati nel file. <span id="impCount">Ne importi <b>${n}</b>.</span></p>
+    ${notes ? `<p class="small muted">${notes}</p>` : ''}
+    ${items.length ? `<div class="btn-row"><button type="button" class="link" data-action="csv-all">Spunta tutti</button><button type="button" class="link" data-action="csv-none">Togli tutti</button></div>
+      <div class="imp-list">${list}</div>` : `<p class="empty">${all.length ? 'Tutti i movimenti del file sono già in Formichina.' : 'Nessun movimento riconosciuto: controlla le colonne.'}</p>`}
+    <p class="small muted">Le spese che hai già inserito a mano o le voci fisse (affitto, bollette) con lo stesso importo e data vicina restano senza spunta, per non contarle due volte. Puoi cambiare tu la scelta.</p>`,
   async () => {
-    if (!cs.items.length) return false;
+    const chosen = cs.items.filter((x) => csvPicked(cs, x));
+    if (!chosen.length) { toast('Nessun movimento da importare', true); return false; }
     const rulesNow = alive(state.rules);
-    for (const x of cs.items) {
+    for (const x of chosen) {
       upsert(state, 'transactions', {
         type: x.type, amount: x.amount, date: x.date, note: x.desc.slice(0, 80), importKey: x.key, personId: local.personId,
         categoryId: x.type === 'expense' ? applyRules(x.desc, rulesNow, cs.defaultCat) : fallbackCat('income').id,
       });
     }
-    const n = cs.items.length;
     ui.csv = null;
     ui.tab = 'movimenti';
-    await commit(`${n} movimenti importati`);
+    await commit(`${chosen.length} movimenti importati`);
     return true;
-  }, { submitLabel: `Importa ${fresh.length}` });
+  }, { submitLabel: label });
+}
+
+function csvRefreshCount() {
+  const cs = ui.csv;
+  if (!cs) return;
+  const { n, label } = csvCountText(cs);
+  const c = $('#impCount');
+  if (c) c.innerHTML = `Ne importi <b>${n}</b>.`;
+  const btn = sheet().querySelector('footer button[type=submit]');
+  if (btn) btn.textContent = label;
+}
+
+function csvPickAll(on) {
+  const cs = ui.csv;
+  if (!cs) return;
+  for (const x of cs.items) cs.pick.set(x.key, on);
+  sheet().querySelectorAll('[data-csv-pick]').forEach((el) => { el.checked = on; });
+  csvRefreshCount();
 }
 
 // ---------- Backup ----------
@@ -1212,6 +1276,8 @@ document.addEventListener('click', async (e) => {
     case 'edit-person': openPerson(people().find((p) => p.id === id)); break;
     case 'person-delete': if (confirm('Eliminare la persona? I suoi movimenti restano.')) { remove(state, 'people', editing); if (local.personId === editing) saveLocalAnd(() => { local.personId = 'p-me'; }); closeSheet(); await commit('Eliminata'); } break;
     case 'csv-start': csvStart(); break;
+    case 'csv-all': csvPickAll(true); break;
+    case 'csv-none': csvPickAll(false); break;
     case 'export-json': exportJSON(); break;
     case 'export-csv': exportCSV(); break;
     case 'import-json': importJSON(); break;
@@ -1292,6 +1358,7 @@ document.addEventListener('change', async (e) => {
     return;
   }
   if (el.dataset.bind === 'cat') { ui.cat = el.value; render(); return; }
+  if (el.dataset.csvPick && ui.csv) { ui.csv.pick.set(el.dataset.csvPick, el.checked); csvRefreshCount(); return; }
   if (el.dataset.csv && ui.csv) {
     const k = el.dataset.csv;
     if (k === 'onlyExpenses') ui.csv.onlyExpenses = el.checked;
