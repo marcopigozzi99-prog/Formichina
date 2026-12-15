@@ -82,15 +82,17 @@ function valid(y, mo, d) {
 const H = {
   date: [/data\s*(operazione|contabile|registrazione|movimento)/i, /^data$/i, /date/i, /data/i],
   valueDate: [/valuta/i],
-  desc: [/descrizione/i, /causale/i, /dettagli/i, /operazione/i, /description/i, /beneficiario/i, /memo/i],
+  desc: [/descrizione/i, /causale/i, /^operazione$/i, /^dettagli?$/i, /operazione/i, /dettagli/i, /description/i, /beneficiario/i, /memo/i],
+  bankCat: [/dettaglio\s*categoria/i, /sottocategoria/i, /^categoria$/i, /categor/i],
+  status: [/contabilizzaz/i, /^stato$/i, /status/i],
   amount: [/^importo/i, /ammontare/i, /amount/i, /importo/i],
   debit: [/addebit/i, /uscit/i, /^dare$/i, /debit/i, /pagament/i],
   credit: [/accredit/i, /entrat/i, /^avere$/i, /credit/i],
 };
 
-function findCol(header, patterns, used) {
+function findCol(header, patterns, used, avoid) {
   for (const p of patterns) {
-    const i = header.findIndex((h, idx) => !used.has(idx) && p.test(h));
+    const i = header.findIndex((h, idx) => !used.has(idx) && p.test(h) && !(avoid && avoid.test(h)));
     if (i >= 0) return i;
   }
   return -1;
@@ -111,10 +113,11 @@ export function guessHeaderRow(rows) {
 export function guessMapping(rows, headerRow) {
   const header = (rows[headerRow] || []).map((h) => h.toLowerCase());
   const used = new Set();
-  const take = (k) => { const i = findCol(header, H[k], used); if (i >= 0) used.add(i); return i; };
+  const take = (k, avoid) => { const i = findCol(header, H[k], used, avoid); if (i >= 0) used.add(i); return i; };
   const map = { date: take('date') };
   take('valueDate');
-  map.desc = take('desc');
+  // le colonne "Categoria" o "Tipologia" della banca non sono la descrizione
+  map.desc = take('desc', /categor|tipolog/i);
   map.amount = take('amount');
   map.debit = map.amount >= 0 ? -1 : take('debit');
   map.credit = map.amount >= 0 ? -1 : take('credit');
@@ -123,6 +126,8 @@ export function guessMapping(rows, headerRow) {
     const sample = rows[headerRow + 1] || [];
     map.amount = sample.findIndex((c, i) => i !== map.date && /\d/.test(c) && parseAmount(c) !== null && !parseDate(c));
   }
+  map.bankCat = take('bankCat');
+  map.status = take('status');
   if (map.date < 0) map.date = (rows[headerRow + 1] || []).findIndex((c) => parseDate(c));
   if (map.desc < 0) {
     const sample = rows[headerRow + 1] || [];
@@ -159,9 +164,39 @@ export async function extract(rows, headerRow, map) {
     const n = seen.get(base) || 0;
     seen.set(base, n + 1);
     const key = (await sha256Hex(n ? `${base}|${n}` : base)).slice(0, 24);
-    out.push({ date, amount: Math.abs(amt), type: amt < 0 ? 'expense' : 'income', desc, key });
+    const bankCat = map.bankCat >= 0 ? String(r[map.bankCat] || '').trim() : '';
+    const status = map.status >= 0 ? String(r[map.status] || '').trim() : '';
+    // giroconti tra i propri conti e movimenti non ancora contabilizzati: proposti senza spunta
+    const skip = /giroconto|giroconti/i.test(`${bankCat} ${desc}`) ? 'giroconto'
+      : /^(non contabilizzat|in attesa|da contabilizzare|pending|prenotat)/i.test(status) ? 'pending' : '';
+    out.push({ date, amount: Math.abs(amt), type: amt < 0 ? 'expense' : 'income', desc, key, bankCat, skip });
   }
   return out;
+}
+
+// Categoria scritta dalla banca -> nome della categoria di Formichina (se esiste)
+const BANK_CATS = [
+  [/supermercat|alimentar|spesa/i, 'Spesa'],
+  [/ristorant|\bbar\b|caff/i, 'Bar e ristoranti'],
+  [/carburant|benzin|trasport|treno|aereo|nave|taxi|parchegg|pedagg|noleggi|auto/i, 'Trasporti'],
+  [/utenze|domiciliaz|bollett|luce|gas|acqua|cellulare|telefon|internet/i, 'Bollette'],
+  [/farmaci|medic|salute|cura della persona|benessere/i, 'Salute'],
+  [/abbigliament|scarpe/i, 'Abbigliamento'],
+  [/regal|donazion/i, 'Regali'],
+  [/animal|veterinar/i, 'Animali'],
+  [/abbonament|streaming/i, 'Abbonamenti'],
+  [/figli|scuola|asilo/i, 'Figli'],
+  [/casa|mutuo|condomin|arredament|manutenzion|affitto|giardino/i, 'Casa'],
+  [/tempo libero|viagg|vacanz|libri|film|musica|sport|corsi|hi-tech|informatic|associazion|svago/i, 'Svago'],
+];
+const BANK_INCOME = [[/stipend|pension/i, 'Stipendio'], [/rimbors|storn/i, 'Rimborsi']];
+export function bankCategory(bankCat, categories, kind = 'expense') {
+  if (!bankCat) return null;
+  const byName = (n) => categories.find((c) => !c.deleted && c.kind === kind && c.name.toLowerCase() === n.toLowerCase());
+  const direct = byName(bankCat.split(/[/>|]/).pop().trim());
+  if (direct) return direct.id;
+  for (const [re, name] of kind === 'income' ? BANK_INCOME : BANK_CATS) if (re.test(bankCat)) { const c = byName(name); if (c) return c.id; }
+  return null;
 }
 
 export function applyRules(desc, rules, fallback) {

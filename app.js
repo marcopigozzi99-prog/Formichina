@@ -12,7 +12,7 @@ import {
   weekdayAverages, potBalance, fundQuota, goalSuggestion, nextDue, isVariable,
 } from './calc.js';
 import { ring, dailyChart, historyChart, weekdayChart } from './charts.js';
-import { decodeFile, parseCSV, guessHeaderRow, guessMapping, extract, applyRules, toCSV } from './csv.js';
+import { decodeFile, parseCSV, guessHeaderRow, guessMapping, extract, applyRules, bankCategory, toCSV } from './csv.js';
 import { readSpreadsheet } from './xls.js';
 import { Sync, deriveSecret, parseFirebaseConfig } from './sync.js';
 
@@ -1012,7 +1012,9 @@ function findManualTwins(items) {
   }
 }
 
-const csvPicked = (cs, x) => (cs.pick.has(x.key) ? cs.pick.get(x.key) : !x.twin);
+const csvPicked = (cs, x) => (cs.pick.has(x.key) ? cs.pick.get(x.key) : !x.twin && !x.skip);
+// Categoria: prima le tue regole, poi la categoria scritta dalla banca, poi quella scelta qui
+const csvCat = (cs, x, rules) => (x.type === 'expense' ? applyRules(x.desc, rules, bankCategory(x.bankCat, state.categories) || cs.defaultCat) : bankCategory(x.bankCat, state.categories, 'income') || fallbackCat('income').id);
 
 function csvCountText(cs) {
   const n = cs.items.filter((x) => csvPicked(cs, x)).length;
@@ -1024,20 +1026,37 @@ async function csvMapping() {
   const header = cs.rows[cs.headerRow] || [];
   const colOpts = (sel) => `<option value="-1">—</option>${header.map((h, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${esc(h || 'colonna ' + (i + 1))}</option>`).join('')}`;
   const all = await extract(cs.rows, cs.headerRow, cs.map);
-  const known = new Set(state.transactions.filter((t) => t.importKey && !t.deleted).map((t) => t.importKey));
-  const already = all.filter((x) => known.has(x.key)).length;
-  const fresh = all.filter((x) => !known.has(x.key));
+  const imported = state.transactions.filter((t) => t.importKey && !t.deleted);
+  const known = new Set(imported.map((t) => t.importKey));
+  // Già importati: stessa chiave, oppure (se la banca ha cambiato il testo o le colonne)
+  // un movimento importato con stessa data, importo e tipo, contato una volta sola.
+  const keyHits = new Set(all.filter((x) => known.has(x.key)).map((x) => x.key));
+  const spare = imported.filter((t) => !keyHits.has(t.importKey));
+  const usedSpare = new Set();
+  const isKnown = (x) => {
+    if (keyHits.has(x.key)) return true;
+    const t = spare.find((y) => !usedSpare.has(y.id) && y.date === x.date && y.amount === x.amount && y.type === x.type);
+    if (t) { usedSpare.add(t.id); return true; }
+    return false;
+  };
+  const knownFlags = all.map(isKnown);
+  const already = knownFlags.filter(Boolean).length;
+  const fresh = all.filter((x, i) => !knownFlags[i]);
   const items = fresh.filter((x) => !cs.onlyExpenses || x.type === 'expense');
   const skippedIncome = fresh.length - items.length;
   findManualTwins(items);
   cs.items = items;
   const twins = items.filter((x) => x.twin).length;
+  const giro = items.filter((x) => !x.twin && x.skip === 'giroconto').length;
+  const pend = items.filter((x) => !x.twin && x.skip === 'pending').length;
   const rules = alive(state.rules);
   const list = items.map((x) => {
-    const cid = x.type === 'expense' ? applyRules(x.desc, rules, cs.defaultCat) : fallbackCat('income').id;
-    return `<label class="imp-row${x.twin ? ' twin' : ''}"><input type="checkbox" data-csv-pick="${x.key}" ${csvPicked(cs, x) ? 'checked' : ''}>
+    const cid = csvCat(cs, x, rules);
+    const why = x.twin ? ` · già inserita a mano: «${esc(txLabel(x.twin).slice(0, 30))}» del ${fmtDate(x.twin.date)}`
+      : x.skip === 'giroconto' ? ' · giroconto tra i tuoi conti' : x.skip === 'pending' ? ' · non ancora contabilizzato' : '';
+    return `<label class="imp-row${x.twin || x.skip ? ' twin' : ''}"><input type="checkbox" data-csv-pick="${x.key}" ${csvPicked(cs, x) ? 'checked' : ''}>
       <span class="imp-main"><span class="imp-desc">${esc(catById(cid)?.icon || '')} ${esc(x.desc.slice(0, 60) || '(senza descrizione)')}</span>
-      <span class="imp-sub">${fmtDate(x.date)}${x.twin ? ` · già inserita a mano: «${esc(txLabel(x.twin).slice(0, 30))}» del ${fmtDate(x.twin.date)}` : ''}</span></span>
+      <span class="imp-sub">${fmtDate(x.date)} · ${esc(catById(cid)?.name || '')}${why}</span></span>
       <span class="imp-amt ${x.type === 'income' ? 'good' : ''}">${x.type === 'income' ? '+' : '−'}${money(x.amount)}</span></label>`;
   }).join('');
   const source = cs.kind === 'xlsx' || cs.kind === 'xls' ? 'file Excel' : cs.kind === 'html' || cs.kind === 'xml2003' ? 'file Excel (tabella)' : `CSV, separatore «${cs.delimiter === '\t' ? 'tab' : esc(cs.delimiter)}»`;
@@ -1045,6 +1064,8 @@ async function csvMapping() {
     already ? `${already} già importati prima (saltati)` : '',
     skippedIncome ? `${skippedIncome} entrate escluse` : '',
     twins ? `${twins} sembrano già inseriti a mano (non spuntati)` : '',
+    giro ? `${giro} giroconti tra i tuoi conti (non spuntati)` : '',
+    pend ? `${pend} non ancora contabilizzati (non spuntati: li prendi al prossimo import)` : '',
   ].filter(Boolean).join(' · ');
   const { n, label } = csvCountText(cs);
   openSheet('Importa estratto conto', `
@@ -1056,6 +1077,7 @@ async function csvMapping() {
       <label class="field"><span>Importo (con segno)</span><select data-csv="map.amount">${colOpts(cs.map.amount)}</select></label>
       <label class="field"><span>oppure Uscite / Addebiti</span><select data-csv="map.debit">${colOpts(cs.map.debit)}</select></label>
       <label class="field"><span>e Entrate / Accrediti</span><select data-csv="map.credit">${colOpts(cs.map.credit)}</select></label>
+      <label class="field"><span>Categoria della banca</span><select data-csv="map.bankCat">${colOpts(cs.map.bankCat)}</select></label>
       <label class="field"><span>Categoria se nessuna regola</span><select data-csv="defaultCat">${catsOf('expense').map((c) => `<option value="${c.id}" ${cs.defaultCat === c.id ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}</select></label>
     </div>
     <label class="check"><input type="checkbox" data-csv="onlyExpenses" ${cs.onlyExpenses ? 'checked' : ''}> Importa solo le uscite (le entrate fisse sono già nel piano)</label>
@@ -1071,7 +1093,7 @@ async function csvMapping() {
     for (const x of chosen) {
       upsert(state, 'transactions', {
         type: x.type, amount: x.amount, date: x.date, note: x.desc.slice(0, 80), importKey: x.key, personId: local.personId,
-        categoryId: x.type === 'expense' ? applyRules(x.desc, rulesNow, cs.defaultCat) : fallbackCat('income').id,
+        categoryId: csvCat(cs, x, rulesNow),
       });
     }
     ui.csv = null;
