@@ -575,8 +575,6 @@ function renderMore() {
   <div class="card"><h2>Dati</h2>
     <button class="row-btn" data-action="persist"><span>Proteggi i dati dalla pulizia del browser</span><span class="muted" id="persistState">›</span></button>
     <button class="row-btn" data-action="demo"><span>Carica dati di esempio</span><span class="muted">›</span></button>
-    <button class="row-btn danger" data-action="reset-tx"><span>Azzera i movimenti e ricomincia</span><span class="muted">${resettable().length} ›</span></button>
-    <p class="small muted">Cancella le spese e le entrate inserite a mano o importate dalla banca, anche sull'altro telefono se siete collegati. Restano stipendio e voci fisse, categorie, regole e accantonamenti: poi puoi reimportare l'estratto conto da zero.</p>
     <button class="row-btn danger" data-action="wipe"><span>Cancella tutti i dati</span><span>›</span></button>
   </div>
   <p class="small muted center">Formichina · account facoltativo, nessuna pubblicità, nessun tracciamento.<br>I dati sono salvati in questo browser e, se accedi, cifrati online.</p>
@@ -1021,10 +1019,6 @@ function openPerson(p = null) {
     }, { extraButtons: p && p.id !== 'p-me' ? '<button type="button" class="btn ghost danger" data-action="person-delete">Elimina</button>' : '' });
   sheet().dataset.editing = p?.id || '';
 }
-
-// Movimenti che il tasto "Azzera" cancella: tutto tranne le voci fisse e le quote automatiche
-// degli accantonamenti (così il budget del ciclo resta giusto)
-const resettable = () => alive(state.transactions).filter((t) => !t.recurringId && !(t.type === 'save' && t.auto));
 
 // ---------- Stipendio: quanto è arrivato davvero ----------
 // Entrate fisse generate con la cifra prevista e non ancora confermate, la più vecchia prima.
@@ -1548,20 +1542,6 @@ document.addEventListener('click', async (e) => {
         state = demoState(); generate(state, todayISO(), { ask: false }); ui.tab = 'oggi'; await commit('Dati di esempio caricati');
       }
       break;
-    case 'reset-tx': {
-      // Tasto temporaneo: azzera i movimenti tenendo le impostazioni. Le cancellazioni sono
-      // "segnate" (non rimosse) così la sincronizzazione le porta anche sull'altro telefono.
-      const list = resettable();
-      const n = list.length;
-      if (!n) { toast('Non ci sono movimenti da cancellare'); break; }
-      if (confirm(`Cancellare ${n} movimenti inseriti a mano o importati? Stipendio, voci fisse, categorie e regole restano. Fai prima un backup se vuoi tenerli.`) && confirm('Sei sicuro? L\'operazione non si può annullare.')) {
-        for (const t of list) remove(state, 'transactions', t.id);
-        saveLocalAnd(() => { local.salarySnooze = {}; });
-        ui.tab = 'oggi';
-        await commit('Movimenti azzerati: puoi ricominciare');
-      }
-      break;
-    }
     case 'wipe':
       if (confirm('Cancellare TUTTI i dati da questo telefono? Fai prima un backup.') && confirm('Sei sicuro? L\'operazione non si può annullare.')) {
         state = emptyState(); ui.ob = 0; ui.obData = null; await commit('Dati cancellati');
