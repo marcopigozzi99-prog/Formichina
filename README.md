@@ -7,7 +7,7 @@ I dati restano nel browser del telefono. Nessun account, nessun server obbligato
 
 - **Budget di oggi**: entrate del ciclo − spese fisse − accantonamenti − risparmio − spese già fatte, diviso i giorni che mancano allo stipendio. Se oggi spendi meno, domani hai di più; se sfori, la differenza si spalma sui giorni seguenti.
 - **Ciclo dello stipendio** (es. dal 27 al 26), non il mese solare.
-- **Spese ed entrate fisse** che si registrano da sole (mensili, bimestrali, trimestrali, semestrali, annuali).
+- **Spese ed entrate fisse** che si registrano da sole (mensili, bimestrali, trimestrali, semestrali, annuali). Il giorno dello stipendio l'app chiede quanto è arrivato davvero (si può rimandare: lo richiede i giorni dopo finché non lo inserisci).
 - **Buste**: limite per categoria con indicatore di dove dovresti essere oggi.
 - **Accantonamenti** per le spese annuali (assicurazione, bollo, regali): la quota per ciclo è calcolata in automatico e le spese pagate da lì non toccano il budget giornaliero.
 - **Obiettivi di risparmio** con quota fissa e suggerimento per arrivare in tempo.

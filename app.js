@@ -154,6 +154,11 @@ function renderToday() {
   const env = c.envelopes.filter((e) => e.spent > 0).sort((a, b) => b.ratio - a.ratio).slice(0, 3);
 
   const banners = [];
+  const waiting = pendingIncomes();
+  if (waiting.length) {
+    const w = waiting[0];
+    banners.push(`<div class="banner"><span>${esc(txLabel(w))}: quanto è arrivato? (previsto ${money(w.amount)})</span><button class="btn small" data-action="salary-ask">Inserisci</button></div>`);
+  }
   if (h >= local.reminderHour && !todays.some((t) => t.type === 'expense')) {
     banners.push(`<div class="banner"><span>Hai registrato le spese di oggi?</span><button class="btn small" data-action="add">Aggiungi</button></div>`);
   }
@@ -625,7 +630,7 @@ function obBuild(preview = false) {
     if (!(a > 0) || !f.due) continue;
     upsert(s, 'funds', { name: f.name, icon: f.icon, target: a, dueDate: f.due, repeat: 'yearly', initial: 0, createdOn: today });
   }
-  generate(s, today);
+  generate(s, today, { ask: false });
   return s;
 }
 
@@ -645,6 +650,7 @@ let sheetSubmit = null;
 
 function openSheet(title, body, onSubmit, opts = {}) {
   const dlg = sheet();
+  delete dlg.dataset.salary;
   dlg.innerHTML = `<form class="sheet" novalidate>
     <header><h2>${esc(title)}</h2><button type="button" class="icon-btn" data-action="close-sheet" aria-label="Chiudi">✕</button></header>
     <div class="sheet-body">${body}</div>
@@ -665,7 +671,17 @@ function openSheet(title, body, onSubmit, opts = {}) {
 }
 let sheetOpenedAt = 0;
 
-function closeSheet() { const d = sheet(); if (d.open) d.close(); sheetSubmit = null; }
+function closeSheet() {
+  const d = sheet();
+  // chiudere la domanda sullo stipendio senza rispondere vale come "Non è ancora arrivato"
+  const sal = d.dataset.salary;
+  if (sal && state.transactions.some((t) => t.id === sal && t.pending)) {
+    saveLocalAnd(() => { local.salarySnooze = { ...(local.salarySnooze || {}), [sal]: todayISO() }; });
+  }
+  delete d.dataset.salary;
+  if (d.open) d.close();
+  sheetSubmit = null;
+}
 
 function formData(form) {
   const o = {};
@@ -728,6 +744,7 @@ function openTx(t = null, preset = {}) {
       personId: f.personId || tx.personId || local.personId, fundId: pk === 'fund' ? pid : null, goalId: pk === 'goal' ? pid : null,
     };
     if (kind === 'income') { rec2.fundId = null; rec2.goalId = null; }
+    if (rec2.pending) rec2.pending = false;
     upsert(state, 'transactions', rec2);
     await commit(isNew ? `${kind === 'income' ? 'Entrata' : 'Spesa'} di ${money(amount)} registrata` : 'Movimento aggiornato');
     if (more) { openTx(null, { type: kind }); return false; }
@@ -771,6 +788,7 @@ function openRec(r = null, type = 'expense') {
     <p class="small muted">Per le voci ogni 2, 3, 6 o 12 mesi, la data "Dal" indica il mese del primo addebito.</p>
     <div id="catWrap">${catPicker(x.type, x.categoryId)}</div>
     ${personPicker(x.personId)}
+    <label class="check"><input type="checkbox" name="ask" ${x.ask !== false ? 'checked' : ''}> Per le entrate: il giorno previsto chiedimi quanto è arrivato</label>
     <label class="check"><input type="checkbox" name="paused" ${x.paused ? 'checked' : ''}> In pausa</label>`;
   openSheet(r ? 'Modifica voce fissa' : 'Nuova voce fissa', body, async (f) => {
     const amount = parseAmount(f.amount);
@@ -778,9 +796,9 @@ function openRec(r = null, type = 'expense') {
     upsert(state, 'recurring', {
       ...(r || {}), type: f.type, name: f.name.trim(), amount, day: Math.min(31, Math.max(1, Number(f.day) || 1)), freq: f.freq,
       startDate: f.startDate || today, endDate: f.endDate || null, categoryId: f.categoryId || fallbackCat(f.type)?.id,
-      personId: f.personId || x.personId, paused: f.paused,
+      personId: f.personId || x.personId, paused: f.paused, ask: f.type === 'income' ? f.ask : undefined,
     });
-    generate(state, today);
+    generate(state, today, { ask: false });
     await commit(r ? 'Voce aggiornata' : 'Voce fissa aggiunta');
     return true;
   }, { extraButtons: r ? '<button type="button" class="btn ghost danger" data-action="rec-delete">Elimina</button>' : '' });
@@ -913,6 +931,46 @@ function openPerson(p = null) {
       return true;
     }, { extraButtons: p && p.id !== 'p-me' ? '<button type="button" class="btn ghost danger" data-action="person-delete">Elimina</button>' : '' });
   sheet().dataset.editing = p?.id || '';
+}
+
+// ---------- Stipendio: quanto è arrivato davvero ----------
+// Entrate fisse generate con la cifra prevista e non ancora confermate, la più vecchia prima.
+function pendingIncomes() {
+  const today = todayISO();
+  return state.transactions
+    .filter((t) => !t.deleted && t.pending && t.type === 'income' && t.date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// Il giorno dello stipendio (e i giorni dopo, finché non rispondi) chiede la cifra vera.
+// "Non è ancora arrivato" rimanda a domani; intanto il budget usa la cifra prevista.
+function askSalary(force = false) {
+  if (!state?.settings.onboarded || ui.locked || sheet().open) return;
+  const today = todayISO();
+  const snooze = local.salarySnooze || {};
+  const t = pendingIncomes().find((x) => force || snooze[x.id] !== today);
+  if (!t) return;
+  const rec = state.recurring.find((r) => r.id === t.recurringId);
+  const name = txLabel(t);
+  openSheet(`È arrivato: ${name}?`, `
+    <p>Era previsto ${t.date === today ? 'oggi' : 'il ' + fmtDate(t.date, { long: true })}, per <b>${money(rec?.amount || t.amount)}</b>. Quanto è arrivato davvero?</p>
+    <label class="amount-field"><span class="cur">€</span><input name="amount" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="${moneyPlain(t.amount)}" aria-label="Importo arrivato"></label>
+    <p class="small muted">Aumenti, straordinari o rimborsi: scrivi la cifra che vedi sul conto. Il budget di oggi si ricalcola subito.</p>`,
+  async (f) => {
+    const amount = parseAmount(f.amount);
+    if (!(amount > 0)) { toast('Inserisci un importo valido', true); return false; }
+    upsert(state, 'transactions', { ...t, amount, pending: false });
+    await commit(`${name}: ${money(amount)} registrato`);
+    setTimeout(() => askSalary(), 400);
+    return true;
+  }, { submitLabel: 'Salva', extraButtons: '<button type="button" class="btn ghost" data-action="salary-later">Non è ancora arrivato</button>' });
+  sheet().dataset.salary = t.id;
+}
+
+function salaryLater() {
+  closeSheet();
+  render();
+  toast('Te lo richiedo domani');
 }
 
 // ---------- Import estratto conto (CSV o Excel) ----------
@@ -1086,7 +1144,7 @@ function importJSON() {
         state = replace ? incoming : mergeStates(state, incoming);
       } else state = incoming;
       state.settings.onboarded = true;
-      generate(state);
+      generate(state, todayISO(), { ask: false });
       ui.tab = 'oggi';
       await commit('Backup ripristinato');
     } catch (e) { toast('File non valido: ' + e.message, true); }
@@ -1154,7 +1212,7 @@ function showLock() {
     else if (k !== 'ok' && entered.length < 8) entered += k;
     draw();
     if (entered.length >= 4) {
-      if ((await pinHash(entered)) === local.pinHash) { el.hidden = true; ui.locked = false; el.innerHTML = ''; }
+      if ((await pinHash(entered)) === local.pinHash) { el.hidden = true; ui.locked = false; el.innerHTML = ''; askSalary(); }
       else if (k === 'ok' || entered.length === 8) { entered = ''; draw(); el.querySelector('p').textContent = 'PIN errato, riprova'; }
     }
   };
@@ -1276,6 +1334,8 @@ document.addEventListener('click', async (e) => {
     case 'edit-person': openPerson(people().find((p) => p.id === id)); break;
     case 'person-delete': if (confirm('Eliminare la persona? I suoi movimenti restano.')) { remove(state, 'people', editing); if (local.personId === editing) saveLocalAnd(() => { local.personId = 'p-me'; }); closeSheet(); await commit('Eliminata'); } break;
     case 'csv-start': csvStart(); break;
+    case 'salary-ask': askSalary(true); break;
+    case 'salary-later': salaryLater(); break;
     case 'csv-all': csvPickAll(true); break;
     case 'csv-none': csvPickAll(false); break;
     case 'export-json': exportJSON(); break;
@@ -1295,7 +1355,7 @@ document.addEventListener('click', async (e) => {
       break;
     case 'demo':
       if (!state.settings.onboarded || confirm('Sostituire i dati attuali con quelli di esempio?')) {
-        state = demoState(); generate(state); ui.tab = 'oggi'; await commit('Dati di esempio caricati');
+        state = demoState(); generate(state, todayISO(), { ask: false }); ui.tab = 'oggi'; await commit('Dati di esempio caricati');
       }
       break;
     case 'wipe':
@@ -1427,6 +1487,7 @@ function onDayChange() {
     if (state.settings.onboarded && generate(state)) saveState(state);
     if (!sheet().open) render();
   }
+  askSalary();
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -1466,6 +1527,7 @@ async function init() {
   render();
   handleURL();
   if (local.pinHash) showLock();
+  else askSalary();
   if (local.sync.enabled) startSync();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').then((reg) => {
