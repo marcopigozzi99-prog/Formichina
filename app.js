@@ -124,7 +124,7 @@ function accountBalance(today = todayISO()) {
   if (!b || typeof b.amount !== 'number' || !b.date) return null;
   let v = b.amount;
   for (const t of state.transactions) {
-    if (t.deleted || t.date <= b.date || t.date > today) continue;
+    if (t.deleted || t.pending || t.date <= b.date || t.date > today) continue;
     if (t.type === 'income') v += t.amount;
     else if (t.type === 'expense') v -= t.amount;
   }
@@ -135,7 +135,7 @@ function accountBalance(today = todayISO()) {
 function balanceSeries(bal, today, days = 30) {
   const net = new Map();
   for (const t of state.transactions) {
-    if (t.deleted || t.date > today || (t.type !== 'income' && t.type !== 'expense')) continue;
+    if (t.deleted || t.pending || t.date > today || (t.type !== 'income' && t.type !== 'expense')) continue;
     net.set(t.date, (net.get(t.date) || 0) + (t.type === 'income' ? t.amount : -t.amount));
   }
   const out = [];
@@ -1099,8 +1099,10 @@ function findManualTwins(items) {
   const pool = state.transactions.filter((t) => !t.deleted && !t.importKey && (t.type === 'expense' || t.type === 'income'));
   const used = new Set();
   for (const x of items) {
-    const twin = pool.find((t) => !used.has(t.id) && t.type === x.type && t.amount === x.amount
-      && diffDays(t.date, x.date) >= -1 && diffDays(t.date, x.date) <= 4);
+    const near = (t) => diffDays(t.date, x.date) >= -1 && diffDays(t.date, x.date) <= 4;
+    // stessa cifra e data vicina; per le entrate fisse (es. lo stipendio) basta la data, perché la cifra cambia
+    const twin = pool.find((t) => !used.has(t.id) && t.type === x.type && near(t) && t.amount === x.amount)
+      || (x.type === 'income' ? pool.find((t) => !used.has(t.id) && t.type === 'income' && t.recurringId && near(t)) : null);
     if (twin) { used.add(twin.id); x.twin = twin; } else x.twin = null;
   }
 }
@@ -1153,7 +1155,7 @@ async function csvMapping() {
   const rules = alive(state.rules);
   const list = items.map((x) => {
     const cid = csvCat(cs, x, rules);
-    const why = x.twin ? ` · già inserita a mano: «${esc(txLabel(x.twin).slice(0, 30))}» del ${fmtDate(x.twin.date)}`
+    const why = x.twin ? ` · ${x.twin.recurringId ? 'già registrata come voce fissa' : 'già inserita a mano'}: «${esc(txLabel(x.twin).slice(0, 30))}» del ${fmtDate(x.twin.date)}`
       : x.skip === 'giroconto' ? ' · giroconto tra i tuoi conti' : x.skip === 'pending' ? ' · non ancora contabilizzato' : '';
     return `<label class="imp-row${x.twin || x.skip ? ' twin' : ''}"><input type="checkbox" data-csv-pick="${x.key}" ${csvPicked(cs, x) ? 'checked' : ''}>
       <span class="imp-main"><span class="imp-desc">${esc(catById(cid)?.icon || '')} ${esc(x.desc.slice(0, 60) || '(senza descrizione)')}</span>
