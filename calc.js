@@ -103,8 +103,46 @@ export function goalSuggestion(state, goal, cyc) {
 // Le entrate fisse (es. lo stipendio) nascono con la cifra prevista e "da confermare" (pending):
 // l'app chiede poi quanto è arrivato davvero. Con opts.ask = false (onboarding, voce appena
 // aggiunta, dati di esempio) non si chiede nulla.
+// Le voci create in automatico hanno un codice fisso (voce + data): se due telefoni le creano
+// ognuno per conto suo, con la sincronizzazione restano una sola. La data di modifica "1" fa
+// vincere sempre una modifica o un'eliminazione fatta a mano sull'altro telefono.
+const autoId = (a, b) => `auto-${a}-${b}`;
+function addAuto(state, item) {
+  const rec = upsert(state, 'transactions', item);
+  const stored = state.transactions.find((t) => t.id === rec.id);
+  if (stored) stored.updatedAt = 1;
+}
+
+// Doppioni creati da due telefoni prima di questa correzione: stessa voce fissa e stessa data,
+// o stessa quota dello stesso ciclo. Resta sempre quello con il codice più piccolo (così tutti
+// i telefoni tengono lo stesso), con dentro la versione più aggiornata (cifra confermata o
+// ultima modifica). Gli altri diventano eliminati e l'eliminazione arriva anche agli altri telefoni.
+export function dedupeAuto(state) {
+  const groups = new Map();
+  for (const t of state.transactions) {
+    if (t.deleted) continue;
+    const k = t.recurringId ? `r|${t.recurringId}|${t.date}`
+      : t.type === 'save' && t.cycleStart && (t.fundId || t.goalId) ? `s|${t.fundId || t.goalId}|${t.cycleStart}` : null;
+    if (!k) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  let n = 0;
+  const now = Date.now();
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const keep = list[0];
+    const best = [...list].sort((a, b) => (Number(!!a.pending) - Number(!!b.pending)) || ((b.updatedAt || 0) - (a.updatedAt || 0)))[0];
+    if (best !== keep) Object.assign(keep, { ...best, id: keep.id, deleted: false });
+    keep.updatedAt = now;
+    for (const t of list.slice(1)) { t.deleted = true; t.updatedAt = now; n++; }
+  }
+  return n;
+}
+
 export function generate(state, today = todayISO(), opts = {}) {
-  let changed = 0;
+  let changed = dedupeAuto(state);
   const cyc = cycleFor(today, state.settings.payday);
   const have = new Set(state.transactions.filter((t) => t.recurringId).map((t) => t.recurringId + '|' + t.date));
   const floor = addDays(today, -62);
@@ -113,8 +151,8 @@ export function generate(state, today = todayISO(), opts = {}) {
     const from = r.startDate > floor ? r.startDate : floor;
     for (const date of dueDates(r, from, today)) {
       if (have.has(r.id + '|' + date)) continue;
-      upsert(state, 'transactions', {
-        type: r.type, amount: r.amount, date, categoryId: r.categoryId, note: r.name,
+      addAuto(state, {
+        id: autoId(r.id, date), type: r.type, amount: r.amount, date, categoryId: r.categoryId, note: r.name,
         recurringId: r.id, personId: r.personId || 'p-me', auto: true,
         ...(r.type === 'income' && r.ask !== false && opts.ask !== false ? { pending: true } : {}),
       });
@@ -136,14 +174,14 @@ export function generate(state, today = todayISO(), opts = {}) {
     if (f.paused || (f.createdOn && f.createdOn > cyc.end)) continue;
     if (saveKey.has(f.id + '|' + cyc.start)) continue;
     const amount = fundQuota(state, f, cyc);
-    upsert(state, 'transactions', { type: 'save', amount, date: cyc.start, fundId: f.id, cycleStart: cyc.start, auto: true, note: f.name });
+    addAuto(state, { id: autoId(f.id, cyc.start), type: 'save', amount, date: cyc.start, fundId: f.id, cycleStart: cyc.start, auto: true, note: f.name });
     changed++;
   }
   for (const g of alive(state.goals)) {
     if (g.createdOn && g.createdOn > cyc.end) continue;
     if (saveKey.has(g.id + '|' + cyc.start)) continue;
     const amount = goalQuota(state, g);
-    upsert(state, 'transactions', { type: 'save', amount, date: cyc.start, goalId: g.id, cycleStart: cyc.start, auto: true, note: g.name });
+    addAuto(state, { id: autoId(g.id, cyc.start), type: 'save', amount, date: cyc.start, goalId: g.id, cycleStart: cyc.start, auto: true, note: g.name });
     changed++;
   }
   return changed;
