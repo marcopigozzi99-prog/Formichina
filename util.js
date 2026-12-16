@@ -92,7 +92,8 @@ export const parseAmount = (input) => {
     if (lastComma > lastDot) s = s.replace(/\./g, '').replace(',', '.');
     else s = s.replace(/,/g, '');
   } else if (lastComma > -1) {
-    s = /^\d{1,3}(,\d{3})+$/.test(s) && !/,\d{1,2}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
+    // in italiano la virgola è il decimale: "2,500" = 2,50 €. Solo con più gruppi ("1,234,567") è separatore delle migliaia
+    s = /^\d{1,3}(,\d{3}){2,}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
   } else if (lastDot > -1) {
     if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   }
@@ -108,6 +109,9 @@ export const debounce = (fn, ms) => {
   let t;
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 };
+
+// "1 giorno", "3 giorni"
+export const giorni = (n) => (n === 1 ? '1 giorno' : `${n} giorni`);
 
 export const sum = (arr, f = (x) => x) => arr.reduce((a, x) => a + f(x), 0);
 

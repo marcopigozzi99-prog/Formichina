@@ -310,7 +310,9 @@ export function dailySeries(state, asOf = todayISO(), calc = null) {
 // Giorni consecutivi chiusi entro il budget
 export function streak(state, today = todayISO()) {
   const variable = state.transactions.filter((t) => !t.deleted && isVariable(t));
-  const firstDate = state.transactions.filter((t) => !t.deleted).reduce((m, t) => (t.date < m ? t.date : m), today);
+  // si parte dalla prima spesa vera: le voci fisse create all'inizio del ciclo non contano
+  // (altrimenti chi comincia oggi avrebbe già una serie di giorni "entro budget")
+  const firstDate = variable.reduce((m, t) => (t.date < m ? t.date : m), today);
   const cache = new Map();
   let n = 0;
   let d = addDays(today, -1);

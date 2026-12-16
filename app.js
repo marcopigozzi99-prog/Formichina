@@ -1,7 +1,7 @@
 // Formichina — interfaccia. Tutto gira nel browser; i dati restano sul dispositivo.
 import {
   uid, todayISO, addDays, diffDays, fmtDate, fmtDayHeader, money, money0, moneyPlain, parseAmount, esc, debounce, sum,
-  sha256Hex, fromISO, MONTHS,
+  sha256Hex, fromISO, MONTHS, giorni,
 } from './util.js';
 import {
   loadState, saveState, loadLocal, saveLocal, alive, upsert, remove, updateSettings, mergeStates, stateFingerprint,
@@ -61,6 +61,10 @@ function txSource(t) {
   if (t.importKey) return 'importata';
   return '';
 }
+
+// Importo massimo per un singolo movimento: evita cifre scritte per sbaglio (es. uno zero in più di troppo)
+const MAX_AMOUNT = 100000000; // 1.000.000 €
+const tooBig = (a) => { if (a > MAX_AMOUNT) { toast('Importo troppo alto: massimo 1.000.000 €', true); return true; } return false; };
 
 // ---------- Salvataggio ----------
 const pushLater = debounce(() => { if (sync) sync.push(state); }, 1500);
@@ -238,7 +242,7 @@ function renderToday() {
   const tiles = [
     { key: 'oggi', label: 'Puoi spendere oggi', value: money0(c.leftToday), sub: `su ${money0(c.budgetToday)}` },
     { key: 'saldo', label: 'Saldo del conto', value: bal ? money0(bal.value) : 'Imposta', sub: bal ? `dal saldo del ${fmtDate(bal.since)}` : 'tocca qui' },
-    { key: 'ciclo', label: 'Restano nel ciclo', value: money0(c.remaining), sub: `${c.daysLeft} giorni` },
+    { key: 'ciclo', label: 'Restano nel ciclo', value: money0(c.remaining), sub: giorni(c.daysLeft) },
     { key: 'quota', label: 'Quota normale', value: money0(c.stable), sub: 'al giorno' },
     { key: 'serie', label: 'Serie', value: `${st} ${st === 1 ? 'giorno' : 'giorni'}`, sub: 'entro budget' },
   ];
@@ -250,14 +254,14 @@ function renderToday() {
   const lineOf = (k) => {
     if (k === 'oggi') return `${c.leftToday >= 0 ? 'Oggi puoi spendere' : 'Oggi sei oltre di'} <b>${money(Math.abs(c.leftToday))}</b> <span class="muted">su ${money(c.budgetToday)}</span>`;
     if (k === 'saldo') return bal ? `Saldo del conto <b>${money(bal.value)}</b>` : 'Saldo del conto: <b>inseriscilo</b>';
-    return `Restano nel ciclo <b>${money(c.remaining)}</b> <span class="muted">per ${c.daysLeft} giorni</span>`;
+    return `Restano nel ciclo <b>${money(c.remaining)}</b> <span class="muted">per ${giorni(c.daysLeft)}</span>`;
   };
   const heroNote = main === 'saldo' && bal ? `<button type="button" class="link small bal-note" data-action="balance-edit">Calcolato dal saldo del ${fmtDate(bal.since)} · correggi</button>` : '';
 
   return `
   <section class="today">
     <div class="greet"><h1>${hello}${name}</h1>
-      <p class="muted">${fmtDate(today, { long: true })} · ${daysToPay === 1 ? 'domani' : `tra ${daysToPay} giorni`} lo stipendio</p></div>
+      <p class="muted">${fmtDate(today, { long: true })} · ${daysToPay === 1 ? 'domani' : `tra ${giorni(daysToPay)}`} lo stipendio</p></div>
     ${banners.join('')}
     <div class="card hero">
       <div class="hero-top"><label class="hero-pick"><select data-local="heroMain" aria-label="Cosa mostrare in grande">
@@ -378,7 +382,7 @@ function planSummary() {
     <h2>Situazione ad oggi</h2>
     <ul class="plain">
       ${line('Spese variabili finora', c.variableTotal)}
-      ${line('Restano per ' + c.daysLeft + ' giorni', c.remaining, c.remaining >= 0 ? 'good' : 'bad')}
+      ${line('Restano per ' + giorni(c.daysLeft), c.remaining, c.remaining >= 0 ? 'good' : 'bad')}
       ${line('Budget di oggi', c.budgetToday)}
       ${c.fromSavings ? line('Pagato con accantonamenti', c.fromSavings, 'muted', '(non pesa sul budget)') : ''}
     </ul>
@@ -428,7 +432,7 @@ function potCard(kind, p) {
   let sub = '';
   if (kind === 'fund') {
     const d = p.dueDate ? diffDays(today, p.dueDate) : null;
-    sub = `Scadenza ${p.dueDate ? fmtDate(p.dueDate, { year: true }) : '—'}${d != null && d >= 0 ? ` · tra ${d} giorni` : ''}${p.repeat === 'yearly' ? ' · ogni anno' : ''}`;
+    sub = `Scadenza ${p.dueDate ? fmtDate(p.dueDate, { year: true }) : '—'}${d != null && d >= 0 ? (d === 0 ? ' · oggi' : ` · tra ${giorni(d)}`) : ''}${p.repeat === 'yearly' ? ' · ogni anno' : ''}`;
   } else {
     const sug = goalSuggestion(state, p, cyc);
     sub = `${p.deadline ? 'Entro ' + fmtDate(p.deadline, { year: true }) : 'Senza scadenza'}${sug && sug !== (p.monthly || 0) ? ` · per arrivarci servono ${money0(sug)}/mese` : ''}`;
@@ -823,6 +827,7 @@ function openTx(t = null, preset = {}) {
   openSheet(isNew ? 'Nuovo movimento' : 'Modifica movimento', body, async (f, more) => {
     const amount = parseAmount(f.amount);
     if (!(amount > 0)) { toast('Inserisci un importo valido', true); return false; }
+    if (tooBig(amount)) return false;
     const kind = f.type;
     const categoryId = f.categoryId || fallbackCat(kind)?.id;
     const [pk, pid] = (kind === 'expense' && f.pot ? f.pot : '').split(':');
@@ -849,6 +854,7 @@ function openSaveTx(t) {
   async (f) => {
     const a = parseAmount(f.amount);
     if (a === null || a < 0) { toast('Importo non valido', true); return false; }
+    if (tooBig(a)) return false;
     upsert(state, 'transactions', { ...t, amount: a, auto: false });
     await commit('Quota aggiornata');
     return true;
@@ -880,6 +886,7 @@ function openRec(r = null, type = 'expense') {
   openSheet(r ? 'Modifica voce fissa' : 'Nuova voce fissa', body, async (f) => {
     const amount = parseAmount(f.amount);
     if (!f.name.trim() || !(amount > 0)) { toast('Servono nome e importo', true); return false; }
+    if (tooBig(amount)) return false;
     upsert(state, 'recurring', {
       ...(r || {}), type: f.type, name: f.name.trim(), amount, day: Math.min(31, Math.max(1, Number(f.day) || 1)), freq: f.freq,
       startDate: f.startDate || today, endDate: f.endDate || null, categoryId: f.categoryId || fallbackCat(f.type)?.id,
@@ -954,6 +961,7 @@ function openPotMove(kind, id, mode) {
   async (f) => {
     const amount = parseAmount(f.amount);
     if (!(amount > 0)) { toast('Importo non valido', true); return false; }
+    if (tooBig(amount)) return false;
     const key = kind === 'fund' ? 'fundId' : 'goalId';
     if (use) upsert(state, 'transactions', { type: 'expense', amount, date: f.date, categoryId: f.categoryId || fallbackCat('expense').id, note: f.note, [key]: id, personId: local.personId });
     else upsert(state, 'transactions', { type: 'save', amount, date: f.date, note: f.note, [key]: id, personId: local.personId });
@@ -1046,6 +1054,7 @@ function askSalary(force = false) {
   async (f) => {
     const amount = parseAmount(f.amount);
     if (!(amount > 0)) { toast('Inserisci un importo valido', true); return false; }
+    if (tooBig(amount)) return false;
     upsert(state, 'transactions', { ...t, amount, pending: false });
     await commit(`${name}: ${money(amount)} registrato`);
     setTimeout(() => askSalary(), 400);
