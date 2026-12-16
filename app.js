@@ -588,7 +588,7 @@ function renderMore() {
 // ================= ONBOARDING =================
 function obDefaults() {
   return {
-    name: '', payday: 27, salary: '', income2: { name: '', amount: '', day: 10 },
+    name: '', payday: 27, salary: '', balance: '', income2: { name: '', amount: '', day: 10 },
     fixed: [
       { name: 'Affitto o mutuo', amount: '', day: 1, freq: 'monthly' },
       { name: 'Luce e gas', amount: '', day: 15, freq: 'bimonthly' },
@@ -624,6 +624,8 @@ function renderOnboarding() {
     return `<section class="ob">${dots}<h2>Le entrate</h2><p class="muted">Il budget segue il ciclo dello stipendio, non il mese solare.</p>
       <label class="field"><span>Giorno in cui arriva lo stipendio</span><select id="ob-payday">${Array.from({ length: 31 }, (_, i) => `<option ${d.payday === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>
       <label class="field"><span>Stipendio netto mensile</span><input id="ob-salary" inputmode="decimal" placeholder="es. 1.650" value="${esc(d.salary)}" autocomplete="off" enterkeyhint="next"></label>
+      ${cycleFor(todayISO(), d.payday).start !== todayISO() ? `<label class="field"><span>Quanto c'è sul conto adesso?</span><input id="ob-balance" inputmode="decimal" placeholder="es. 1.250" value="${esc(d.balance)}" autocomplete="off" enterkeyhint="next"></label>
+      <p class="small muted">Lo vedi sull'app della banca (se il conto è in rosso, scrivi il segno meno). Serve perché cominci a metà ciclo: così Formichina sa quanto hai già speso dall'ultimo stipendio.</p>` : ''}
       <details ${d.income2.amount ? 'open' : ''}><summary>Un'altra entrata fissa (es. stipendio del partner)</summary>
         <label class="field"><span>Nome</span><input id="ob-i2-name" placeholder="es. Stipendio Mario Rossi" value="${esc(d.income2.name)}" autocapitalize="sentences"></label>
         <div class="grid2"><label class="field"><span>Importo</span><input id="ob-i2-amount" inputmode="decimal" enterkeyhint="done" placeholder="0" value="${esc(d.income2.amount)}" autocomplete="off"></label>
@@ -657,7 +659,9 @@ function renderOnboarding() {
   const preview = obBuild(true);
   const c = computeCycle(preview, todayISO());
   return `<section class="ob">${dots}<h2>Ecco il tuo budget</h2>
-    <div class="card hero center"><span class="label">Puoi spendere circa</span>${bigMoney(c.stable)}<span class="muted">al giorno per spesa, bar, benzina e tutto il resto</span></div>
+    ${preview.settings.balance ? `<div class="card hero center"><span class="label">Fino allo stipendio puoi spendere</span>${bigMoney(c.budgetToday)}<span class="muted">al giorno per ${giorni(c.daysLeft)}, per spesa, bar, benzina e tutto il resto</span></div>
+    <p class="small muted">Dal saldo che hai scritto: dall'ultimo stipendio hai già speso circa ${money(c.variableTotal)}. Dal prossimo ciclo la quota normale è circa ${money(c.stable)} al giorno.</p>`
+    : `<div class="card hero center"><span class="label">Puoi spendere circa</span>${bigMoney(c.stable)}<span class="muted">al giorno per spesa, bar, benzina e tutto il resto</span></div>`}
     <ul class="plain waterfall">
       <li class="row-between"><span>Entrate</span><b>${money(c.incomes)}</b></li>
       <li class="row-between"><span>− Fisse</span><b>${money(c.fixed)}</b></li>
@@ -673,7 +677,7 @@ function obRead() {
   const v = (id) => $('#' + id)?.value;
   if (ui.ob === 0) d.name = v('ob-name')?.trim() || '';
   if (ui.ob === 1) {
-    d.payday = Number(v('ob-payday')); d.salary = v('ob-salary');
+    d.payday = Number(v('ob-payday')); d.salary = v('ob-salary'); d.balance = v('ob-balance') || '';
     d.income2 = { name: v('ob-i2-name') || '', amount: v('ob-i2-amount') || '', day: Number(v('ob-i2-day')) || 10 };
   }
   if (ui.ob === 3) d.saving = v('ob-saving');
@@ -722,6 +726,21 @@ function obBuild(preview = false) {
     upsert(s, 'funds', { name: f.name, icon: f.icon, target: a, dueDate: f.due, repeat: 'yearly', initial: 0, createdOn: today });
   }
   generate(s, today, { ask: false });
+  // Chi comincia a metà ciclo: dal saldo di adesso si ricava quanto ha già speso dall'ultimo stipendio
+  // (entrate già arrivate − fisse già pagate − saldo). Diventa una spesa sola, ieri, così il budget
+  // dei giorni che restano, il ritmo e i grafici partono dalla situazione vera.
+  const bal = parseAmount(d.balance);
+  if (bal !== null && today > cyc.start) {
+    const y = addDays(today, -1);
+    const past = alive(s.transactions).filter((t) => t.date >= cyc.start && t.date <= y);
+    const spent = sum(past.filter((t) => t.type === 'income'), (t) => t.amount) - sum(past.filter((t) => t.type === 'expense'), (t) => t.amount) - bal;
+    if (spent > 0) {
+      upsert(s, 'transactions', {
+        type: 'expense', amount: spent, date: y, categoryId: catName('Altro'), note: 'Spese prima di Formichina', opening: true, personId: 'p-me',
+      });
+    }
+    s.settings = { ...s.settings, balance: { amount: bal, date: y }, updatedAt: Date.now() };
+  }
   return s;
 }
 
@@ -1584,6 +1603,8 @@ document.addEventListener('submit', async (e) => {
 
 document.addEventListener('change', async (e) => {
   const el = e.target;
+  // primi passi: cambiando il giorno dello stipendio compare (o sparisce) la domanda sul saldo
+  if (el.id === 'ob-payday') { obRead(); render(); return; }
   // cambio Uscita/Entrata nel foglio: aggiorna le categorie mostrate
   if (el.name === 'type' && el.closest('#sheet')) {
     const wrap = $('#catWrap');
