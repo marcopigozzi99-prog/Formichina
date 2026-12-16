@@ -148,6 +148,8 @@ code { font-size: .9em; background: var(--surface-2); padding: 1px 5px; border-r
   border: 1px solid var(--line); background: var(--surface); font-size: 14px; font-weight: 550; white-space: nowrap;
 }
 .chips .chip { padding: 7px 13px; }
+.day-chips { margin: 0 0 8px; flex-wrap: wrap; }
+.day-chips .chip { padding: 9px 14px; font-size: 15px; }
 .chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .chips select { border: 1px solid var(--line); background-color: var(--surface); border-radius: 99px; padding: 9px 34px 9px 14px; font-size: 16px; max-width: 100%; }
 

@@ -820,6 +820,16 @@ const catPicker = (kind, selected) => `<div class="cat-grid" role="radiogroup" a
 
 const personPicker = (selected) => people().length > 1 ? `<div class="field"><span>Chi</span><div class="seg">${people().map((p) => `<label><input type="radio" name="personId" value="${p.id}" ${p.id === selected ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}</div></div>` : '';
 
+// Giorno della spesa: tasti rapidi "Oggi / Ieri / 2 giorni fa", il calendario solo per "Altro giorno"
+const dayPicker = (date) => {
+  const t = todayISO();
+  const quick = [[t, 'Oggi'], [addDays(t, -1), 'Ieri'], [addDays(t, -2), '2 giorni fa']];
+  const isQuick = quick.some(([d]) => d === date);
+  return `<div class="field day-field"><span>Giorno</span>
+    <div class="chips day-chips" role="radiogroup" aria-label="Giorno">${quick.map(([d, l]) => `<button type="button" class="chip ${d === date ? 'on' : ''}" role="radio" aria-checked="${d === date}" data-action="tx-day" data-d="${d}">${l}</button>`).join('')}<button type="button" class="chip ${isQuick ? '' : 'on'}" role="radio" aria-checked="${!isQuick}" data-action="tx-day" data-d="">${isQuick ? 'Altro giorno' : esc(fmtDate(date))}</button></div>
+    <input type="date" name="date" value="${date}" required ${isQuick ? 'hidden' : ''} aria-label="Data"></div>`;
+};
+
 // ---------- Movimento ----------
 function openTx(t = null, preset = {}) {
   const isNew = !t;
@@ -835,10 +845,8 @@ function openTx(t = null, preset = {}) {
     <label class="amount-field"><span class="cur">€</span><input name="amount" inputmode="decimal" enterkeyhint="done" placeholder="0,00" autocomplete="off" value="${tx.amount ? moneyPlain(tx.amount) : ''}" ${isNew ? 'autofocus' : ''} aria-label="Importo"></label>
     ${rec ? `<p class="small muted">Generato dalla voce fissa «${esc(rec.name)}». Correggi l'importo se quello reale è diverso.</p>` : ''}
     <div id="catWrap">${catPicker(type, tx.categoryId || (type === 'expense' ? '' : catsOf('income')[0]?.id))}</div>
-    <div class="grid2">
-      <label class="field"><span>Data</span><input type="date" name="date" value="${tx.date}" required></label>
-      <label class="field"><span>Nota</span><input name="note" value="${esc(tx.note || '')}" maxlength="80" placeholder="facoltativa" autocapitalize="sentences" enterkeyhint="done"></label>
-    </div>
+    ${dayPicker(tx.date)}
+    <label class="field"><span>Nota</span><input name="note" value="${esc(tx.note || '')}" maxlength="80" placeholder="facoltativa" autocapitalize="sentences" enterkeyhint="done"></label>
     ${personPicker(tx.personId || local.personId)}
     ${potOpts.length ? `<label class="field expense-only" ${type === 'income' ? 'hidden' : ''}><span>Paga con</span><select name="pot"><option value="">Budget giornaliero</option>${potOpts.map(([v, l]) => `<option value="${v}" ${v === potVal ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
   `;
@@ -1479,6 +1487,13 @@ document.addEventListener('click', async (e) => {
     case 'add': openTx(null, { categoryId: el.dataset.cat }); break;
     case 'close-sheet': closeSheet(); break;
     case 'edit-tx': { const t = state.transactions.find((x) => x.id === id); if (t) openTx(t); break; }
+    case 'tx-day': {
+      const wrap = el.closest('.day-field');
+      const input = wrap.querySelector('input[name="date"]');
+      wrap.querySelectorAll('.chip').forEach((c) => { c.classList.toggle('on', c === el); c.setAttribute('aria-checked', c === el); });
+      if (el.dataset.d) { input.value = el.dataset.d; input.hidden = true; } else { input.hidden = false; try { input.showPicker?.(); } catch {} }
+      break;
+    }
     case 'tx-save-more': {
       if (el.disabled) break;
       el.disabled = true;
