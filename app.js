@@ -573,8 +573,9 @@ function renderMore() {
     <label class="field"><span>Tema</span><select data-local="theme">
       <option value="auto" ${local.theme === 'auto' ? 'selected' : ''}>Automatico</option><option value="light" ${local.theme === 'light' ? 'selected' : ''}>Chiaro</option><option value="dark" ${local.theme === 'dark' ? 'selected' : ''}>Scuro</option></select></label>
     <label class="field"><span>Promemoria serale alle</span><select data-local="reminderHour">${[18, 19, 20, 21, 22, 23].map((h) => `<option value="${h}" ${local.reminderHour === h ? 'selected' : ''}>${h}:00</option>`).join('')}</select></label>
+    ${notifyCard()}
     <button class="btn ghost full" data-action="ics">Aggiungi promemoria al calendario</button>
-    <p class="small muted">Il promemoria del calendario ti avvisa ogni sera anche ad app chiusa.</p>
+    <p class="small muted">In alternativa alla notifica, il promemoria del calendario ti avvisa ogni sera anche ad app chiusa.</p>
   </div>
   <div class="card"><h2>Dati</h2>
     <button class="row-btn" data-action="persist"><span>Proteggi i dati dalla pulizia del browser</span><span class="muted" id="persistState">›</span></button>
@@ -1324,6 +1325,123 @@ function importJSON() {
   inp.click();
 }
 
+// ---------- Notifica serale (tramite il servizio Cloudflare del Ricettario) ----------
+// Al servizio arrivano solo l'indirizzo di notifica del telefono e l'ora scelta: mai cifre o spese.
+// La "sveglia" arriva vuota e il testo lo compone sw.js leggendo i dati sul telefono.
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+function notifyCard() {
+  const n = local.notify || {};
+  if (n.on) {
+    return `<div class="notify-box"><p><b>🔔 Notifica ogni sera alle ${local.reminderHour}:00: attiva</b></p>
+      <div class="btn-row"><button class="btn ghost small" data-action="notify-test">Prova adesso</button><button class="btn ghost small danger" data-action="notify-off">Spegni</button></div></div>`;
+  }
+  return `<button class="btn full" data-action="notify-on">🔔 Ricevi una notifica ogni sera</button>
+    <p class="small muted">Arriva anche ad app chiusa. Al servizio del Ricettario arrivano solo l'indirizzo del telefono e l'ora, mai le tue cifre.</p>`;
+}
+
+// l'indirizzo del collegamento del Ricettario (quello che finisce con /mcp o /inbox), senza la parte finale
+function cleanBase(v) {
+  const t = String(v || '').trim().replace(/\/+$/, '').replace(/\/(mcp|inbox)$/, '');
+  try { const u = new URL(t); return u.protocol === 'https:' && u.pathname.length > 1 ? t : ''; } catch { return ''; }
+}
+function ricettarioBase() {
+  try { return cleanBase(JSON.parse(localStorage.getItem('ricettario_claude_v1') || 'null')?.base); } catch { return ''; }
+}
+
+function urlB64ToBytes(s) {
+  const b = atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+
+async function pushSub(base, create) {
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub && create) {
+    const r = await fetch(base + '/push/key', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 404 ? 'indirizzo non riconosciuto' : 'servizio non raggiungibile');
+    const { key } = await r.json();
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(key) });
+  }
+  return sub;
+}
+
+async function notifySend(base, method, path, body) {
+  const r = await fetch(base + '/push/' + path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || (r.status === 404 ? 'indirizzo non riconosciuto: il servizio va aggiornato' : 'servizio non raggiungibile'));
+  return j;
+}
+
+async function notifyOn(baseTyped) {
+  if (!pushSupported()) {
+    if (isIOS() && !isStandalone()) {
+      openSheet('Notifica serale', `<p>Su iPhone le notifiche funzionano solo dall'app sulla schermata Home.</p>
+        <p class="small muted">In Safari tocca <b>Condividi</b> → <b>Aggiungi alla schermata Home</b>, poi apri Formichina da lì e torna qui.</p>`, null, { noFooter: true });
+    } else toast('Questo browser non può ricevere notifiche', true);
+    return;
+  }
+  const base = cleanBase(baseTyped) || cleanBase(local.notify?.base) || ricettarioBase();
+  if (!base) { askNotifyBase(); return; }
+  // il permesso va chiesto subito dopo il tocco, prima di qualunque attesa
+  const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (perm !== 'granted') { toast('Notifiche non permesse: puoi attivarle dalle impostazioni del telefono', true); return; }
+  try {
+    const sub = await pushSub(base, true);
+    await notifySend(base, 'POST', 'sera', { endpoint: sub.endpoint, hour: local.reminderHour });
+    saveLocalAnd(() => { local.notify = { on: true, base }; });
+    closeSheet();
+    render();
+    toast(`Fatto: ogni sera alle ${local.reminderHour}:00 ti arriva un promemoria`);
+  } catch (e) {
+    toast('Notifica non attivata: ' + e.message, true);
+  }
+}
+
+function askNotifyBase() {
+  openSheet('Collegamento del Ricettario', `
+    <p class="small">La notifica passa dal servizio del Ricettario. Nel Ricettario, dove hai collegato Claude, tocca <b>Copia l'indirizzo per Claude</b> e incollalo qui (finisce con <b>/mcp</b>). Basta farlo una volta.</p>
+    <label class="field"><span>Indirizzo</span><input name="base" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://….workers.dev/…/mcp"></label>`,
+  async (f) => {
+    const base = cleanBase(f.base);
+    if (!base) { toast('Indirizzo non valido: deve iniziare con https://', true); return false; }
+    await notifyOn(base);
+    return false;
+  }, { submitLabel: 'Attiva la notifica' });
+}
+
+async function notifyHourChanged() {
+  const n = local.notify;
+  if (!n?.on || !pushSupported()) return;
+  try {
+    const sub = await pushSub(n.base, false);
+    if (sub) await notifySend(n.base, 'POST', 'sera', { endpoint: sub.endpoint, hour: local.reminderHour });
+  } catch (e) { toast('Ora della notifica non aggiornata: ' + e.message, true); }
+}
+
+async function notifyTest() {
+  const n = local.notify;
+  try {
+    const sub = await pushSub(n.base, false);
+    if (!sub) throw new Error('questo telefono non è più iscritto: spegni e riattiva');
+    const j = await notifySend(n.base, 'POST', 'prova-sera', { endpoint: sub.endpoint });
+    toast(j.ok ? 'Inviata: tra pochi secondi arriva la notifica' : 'Il servizio non è riuscito a mandarla', !j.ok);
+  } catch (e) { toast('Prova non riuscita: ' + e.message, true); }
+}
+
+async function notifyOff() {
+  const n = local.notify || {};
+  try {
+    const sub = await pushSub(n.base, false);
+    if (sub) { await notifySend(n.base, 'DELETE', 'sera', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+  } catch { /* spegniamo comunque sul telefono */ }
+  saveLocalAnd(() => { local.notify = { on: false, base: n.base || '' }; });
+  render();
+  toast('Notifica serale spenta');
+}
+
 // ---------- Promemoria calendario ----------
 async function exportICS() {
   const h = String(local.reminderHour).padStart(2, '0');
@@ -1557,6 +1675,9 @@ document.addEventListener('click', async (e) => {
     case 'export-csv': exportCSV(); break;
     case 'import-json': importJSON(); break;
     case 'ics': exportICS(); break;
+    case 'notify-on': notifyOn(); break;
+    case 'notify-off': notifyOff(); break;
+    case 'notify-test': notifyTest(); break;
     case 'pin': openPin(); break;
     case 'persist': requestPersist(); break;
     case 'sync-setup': openSyncSetup(); break;
@@ -1645,6 +1766,7 @@ document.addEventListener('change', async (e) => {
     const k = el.dataset.local;
     saveLocalAnd(() => { local[k] = k === 'reminderHour' ? Number(el.value) : el.value; });
     if (k === 'theme') applyTheme();
+    if (k === 'reminderHour') notifyHourChanged();
     render();
     return;
   }

@@ -389,3 +389,6 @@ button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; 
 .bal-dot { fill: var(--brand); stroke: var(--surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .bal-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-top: 2px; }
 .hero .bal-note { display: block; text-align: left; margin: 8px 2px 0; }
+
+.notify-box { margin: 4px 0 12px; }
+.notify-box p { margin: 0 0 8px; }
